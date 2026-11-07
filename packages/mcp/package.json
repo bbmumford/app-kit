@@ -1,0 +1,27 @@
+{
+  "name": "@bbmumford/mcp",
+  "version": "0.0.0",
+  "description": "Model Context Protocol server pieces: Streamable HTTP, signed sessions, protected-resource metadata, origin guard, untrusted-content fencing.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsc -b"
+  },
+  "dependencies": {
+    "@bbmumford/core": "0.0.0"
+  }
+}
