@@ -29,11 +29,10 @@ export interface SkillAction<R = unknown, Ctx = SkillContext> {
   /** Key into Policy.approvals: a second person's OK, which mints the grant that runs the step. */
   approval?: string | null;
   /**
-   * Who may press Confirm. Default 'proposer' (approved): only the person the plan was drafted for; anyone else is told
-   * whose it is and the card is left alone. 'audience' (anyone in the conversation allowed the action, policy re-checked
-   * as the presser) is an explicit per-action opt-in; a second person's OK belongs in `approval` instead.
+   * Who may press Confirm: only the person the plan was drafted for ('proposer', the only value); anyone else is told
+   * whose it is and the card is left alone. A second person's OK belongs in `approval`, never in who may confirm.
    */
-  confirmBy?: 'proposer' | 'audience';
+  confirmBy?: 'proposer';
   /** Fields sent only when changed from the drafted snapshot. */
   changedOnly?: string[];
   /** Read-only. */

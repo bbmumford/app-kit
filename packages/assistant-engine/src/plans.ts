@@ -15,8 +15,7 @@ export interface GrantService {
   mint(c: Omit<GrantClaim, 'n'>): Promise<string>;
   /**
    * Verifies signature, expiry, action, arguments hash, confirmer, conversation and key epoch; then spends the grant
-   * atomically in a durable ClaimStore. A confirmer other than the proposer is refused (grant_not_proposer) unless the
-   * action opted into confirmBy 'audience'.
+   * atomically in a durable ClaimStore. A confirmer other than the proposer is always refused (grant_not_proposer).
    */
   redeem(grant: string, expect: { act: string; args: Record<string, unknown>; who: EntraObjectId; conv: ConversationId }): Promise<{ ok: true; rid: string } | { ok: false; error: KitError }>;
 }
