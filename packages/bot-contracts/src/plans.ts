@@ -1,33 +1,61 @@
-import type { CardModel } from './cards.js';
-import type { ActivityId, ConversationId, PersonRef } from './ids.js';
+// Plans: the write protocol every agent shares. The model's single write tool `propose` takes ordered steps (tool +
+// input) → one stored plan → one card. Steps run one at a time, in order, each on its own press by the person the plan
+// was drafted for, and each is verified by reading back. Same shape as the hub assistant's plans, plus `unverified`.
+import type { ConfirmLevel } from './risk.js';
 
-export type StepStatus = 'proposed' | 'running' | 'done' | 'unverified' | 'unknown' | 'failed' | 'skipped' | 'superseded' | 'expired' | 'awaiting_approval' | 'refused';
+export type StepState = 'proposed' | 'running' | 'done' | 'unverified' | 'failed' | 'skipped' | 'superseded' | 'unknown';
+export const OPEN_STEP: readonly StepState[] = ['proposed', 'failed', 'unknown', 'running'];
+export const RETRYABLE_STEP: readonly StepState[] = ['proposed', 'failed', 'unknown'];
+export type PlanState = 'open' | 'done' | 'cancelled' | 'superseded' | 'expired';
 
-export interface PlanStep { action: string; title: string; args: Record<string, unknown>; argsHash: string; status: StepStatus; evidence?: string; attempts: number }
+/** The confirmation card: plain statements of what will happen, names resolved (never raw ids). */
+export interface StepCard { summary: string; lines?: string[] }
+
+export interface PlanStep {
+  /** The tool's id in the agent's router (`<source>/<tool>`). */
+  capability: string;
+  input: Record<string, unknown>;
+  card: StepCard;
+  confirm: ConfirmLevel;
+  /** The record it acts on (`<type>:<id>`), for supersede and the card's link. */
+  target: string | null;
+  state: StepState;
+  attempt: number;
+  /** The owning app's receipt from the last prepare (single use, minutes long). */
+  receipt?: string | null;
+  receiptExpiresAt?: string | null;
+  /** For `typed`: the words the person types. */
+  phrase?: string | null;
+  /** The tool is in trial (autonomy `shadow`): shown, never run. */
+  shadow?: boolean;
+  startedAt?: string | null;
+  at?: string | null;
+  by?: string | null;
+  outcome?: string | null;
+  /** Whether anything changed (false: it was already so, or a replay). */
+  acted?: boolean | null;
+  handle?: string | null;
+  error?: string | null;
+  /** What the read-back showed. */
+  evidence?: string | null;
+}
 
 export interface Plan {
   id: string;
-  instanceId: string;
-  conversationId: ConversationId;
-  /** The person the plan was drafted for. By default only they can confirm its steps (see SkillAction.confirmBy). */
-  proposer: PersonRef;
-  steps: PlanStep[];
+  /** The agent key. */
+  agent: string;
+  conversationId: string;
+  /** The person it acts for (`user:<oid>`): only they confirm. */
+  principal: string;
+  principalName: string;
+  state: PlanState;
   createdAt: string;
-  /** 24 h by default: values read then may undo newer edits. */
-  expiresAt: string;
-  supersedes?: string[];
-  cardActivityId?: ActivityId;
+  steps: PlanStep[];
+  /** The definition bundle version it was drafted under. */
+  bundleVersion?: number | null;
+  /** Where its card was posted (channel-specific ids, opaque to the engine). */
+  cardRef?: string | null;
 }
 
-/**
- * Grant = single-use permission to run ONE step: base64url({rid, act, h, exp, n, who, conv}).HMAC(purposeKey), where
- * h = SHA-256 of the action and its canonical arguments, who = the confirmer's object id and conv = the conversation.
- * Spent through a DURABLE ledger (ClaimStore), never instance memory: a per-instance record lets a replay run again on
- * another instance until the grant expires.
- */
-export interface GrantClaim { rid: string; act: string; h: string; exp: number; n: string; who: string; conv: string }
-
-export interface PreparedStep { args: Record<string, unknown>; title: string; target?: string | null; context?: string[]; subject?: PersonRef | null; before?: Record<string, unknown> | null }
-/** Read-back after a write: the card shows the evidence; a failed read-back is shown as unverified, never as success. */
-export interface VerifyResult { ok: boolean; evidence: string }
-export interface ReadResult { data: unknown; card?: CardModel | null; memory?: string | null }
+export const nextIndex = (p: Plan): number => p.steps.findIndex(s => OPEN_STEP.includes(s.state));
+export const lockKey = (planId: string, index: number, attempt: number): string => `${planId}:s${index}:a${attempt}`;

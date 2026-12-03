@@ -1,41 +1,46 @@
-// Ports shared by @bbmumford/bot-core (which implements them) and @bbmumford/assistant-engine (whose skills use them),
-// kept here so neither package depends on the other.
+// Ports shared by the channels (which implement them) and the engine and tools (which use them), kept here so neither
+// depends on the other.
 import type { CardModel } from './cards.js';
-import type { ConversationRef, OutboundMessage } from './conversation.js';
 import type { KitError } from './errors.js';
-import type { ActivityId, ConversationId, PersonRef } from './ids.js';
+import type { ActivityId, PersonRef } from './ids.js';
+import type { ChannelKind, OutboundMessage } from './turn.js';
+
+/** Where a message went: the channel's own conversation and message ids. */
+export interface Delivery { channel: ChannelKind; connection: string; conversationId: string; messageId: ActivityId }
 
 export type DeliveryResult =
-  | { ok: true; conversation: ConversationRef; activityId: ActivityId }
-  | { ok: false; error: KitError; conversation?: ConversationRef; person?: PersonRef };
+  | ({ ok: true } & Delivery)
+  | { ok: false; error: KitError; conversationId?: string; person?: PersonRef };
 
 /**
- * Proactive delivery. toPerson: stored personal ref -> send; else POST /v3/conversations
- * { bot: { id: "28:<appId>" }, members: [{ id: <oid> }], channelData: { tenant: { id } } } at the stored regional
- * serviceUrl (never the "8:orgid:" MRI, never a UPN). 403 ForbiddenOperationException / 400 BadArgument ->
- * not_installed; 403 MessageWritesBlocked -> blocked_by_user; 429 -> backoff with Retry-After.
- *
- * installIfMissing defaults to FALSE: a person must have written to the bot (or have it installed) first. Turning it on
- * needs the bot identity to hold Graph TeamsAppInstallation.ReadWriteSelfForUser.All, a permission the app owner grants
- * deliberately.
+ * Proactive delivery. `toPerson` reaches the person's own 1:1 conversation, which exists only once they have written
+ * to the agent (installing it for them is off unless the app turns it on and holds the right). A route names shared
+ * conversations by data (the agent's channel routes); an unknown route goes nowhere unless the route says `*`.
  */
 export interface ProactiveSender {
-  toPerson(p: PersonRef, m: OutboundMessage, opts?: { installIfMissing?: boolean; onceKey?: string }): Promise<DeliveryResult>;
-  toConversation(ref: ConversationRef, m: OutboundMessage, opts?: { onceKey?: string }): Promise<DeliveryResult>;
-  broadcast(filter: { tag: string }, m: OutboundMessage, opts: { onceKey: string; exclude?: ConversationId[]; concurrency?: number }): Promise<DeliveryResult[]>;
+  toPerson(p: PersonRef, m: OutboundMessage, opts?: { onceKey?: string }): Promise<DeliveryResult>;
+  toRoute(route: string, m: OutboundMessage, opts: { onceKey: string; exclude?: string[] }): Promise<DeliveryResult[]>;
+  /** Replace a posted message in place (a notice's new version, an alert's state). */
+  update(d: Delivery, m: OutboundMessage): Promise<{ ok: boolean; error?: KitError }>;
+  remove(d: Delivery): Promise<{ ok: boolean; error?: KitError }>;
 }
 
-/** E-mail fan-out (BCC batching is the adapter's job). */
+/** E-mail out (BCC batching is the adapter's job). */
 export interface MailPort {
   send(m: { to: string[]; bcc?: string[]; subject: string; html: string; text: string; replyTo?: string }): Promise<{ id: string } | KitError>;
 }
 
 export interface Notice {
-  /** e.g. "change:123", "announcement:4", "occasion:<date>:<hash>" */
+  /** e.g. "change:123", "announcement:4" */
   id: string;
   /** Same id + same version = no resend; a new version updates the posted cards in place. */
   version: number;
   card: CardModel;
-  to: { chatsTagged?: string; people?: PersonRef[]; emails?: string[]; excludeConversation?: ConversationId };
+  to: { route?: string; people?: PersonRef[]; emails?: { subject: string; html: string; text: string; to: string[]; bcc?: string[] } };
 }
-export interface NoticeService { publish(n: Notice): Promise<DeliveryResult[]>; withdraw(id: string): Promise<void> }
+export interface NoticeService {
+  publish(n: Notice): Promise<DeliveryResult[]>;
+  withdraw(id: string): Promise<number>;
+  /** Where a notice was posted (for edits). */
+  posts(id: string): Promise<Delivery[]>;
+}
