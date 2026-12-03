@@ -1,6 +1,6 @@
 {
   "name": "@bbmumford/core",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Shared by web apps and bots: tokens (managed identity, federated credential), HTTP with retry and allow-list, JWT helpers, durable claims, telemetry and audit.",
   "license": "MIT",
   "type": "module",

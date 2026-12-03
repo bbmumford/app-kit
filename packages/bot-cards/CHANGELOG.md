@@ -1,5 +1,9 @@
 # @bbmumford/bot-cards
 
+## 0.1.0
+
+- Implemented: Adaptive Card 1.5, the web view model and text for every card kind; plan cards with read-back states; the size guard.
+
 ## 0.0.0
 
 - Skeleton: the package's contracts (types, ports and factory signatures).

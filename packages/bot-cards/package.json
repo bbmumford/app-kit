@@ -1,6 +1,6 @@
 {
   "name": "@bbmumford/bot-cards",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "CardModel to Adaptive Card 1.5: plan, approval, notice, alert, sign-in and error cards, with a runtime size guard.",
   "license": "MIT",
   "type": "module",
@@ -22,6 +22,6 @@
     "build": "tsc -b"
   },
   "dependencies": {
-    "@bbmumford/bot-contracts": "0.0.0"
+    "@bbmumford/bot-contracts": "0.1.0"
   }
 }
