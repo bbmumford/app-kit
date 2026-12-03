@@ -1,0 +1,170 @@
+import { describe, expect, it } from 'vitest';
+import type { CardModel, Plan, TurnContext, TurnOutput } from '@bbmumford/bot-contracts';
+import { memoryClaimStore, memoryStore, memoryTelemetry, type DelegatedPerson } from '@bbmumford/core';
+import { createReceipts } from '@bbmumford/mcp';
+import { activity, BOT_APP, botToken, fakeConnector, fakeIssuer, storeContract, TEST_TENANT, verifierContract } from '@bbmumford/bot-testing';
+import {
+  createBotFrameworkVerifier, createMailChannel, createMcpServeChannel, createNoticeService, createScheduler, createTeamsChannel, createWebChannel,
+  kvConversationStore, type ChannelAgent, type TeamsConversation
+} from '../src/index.js';
+
+verifierContract({ describe, it, expect: expect as never }, issuer => createBotFrameworkVerifier({ appIds: [BOT_APP], tenants: [TEST_TENANT], keys: issuer.keys }));
+storeContract({ describe, it, expect: expect as never }, () => memoryClaimStore());
+
+const plan = (state: Plan['steps'][0]['state'] = 'proposed'): Plan => ({ id: 'p1', agent: 'helper', conversationId: 'x', principal: 'user:person-0001', principalName: 'Pat', state: 'open', createdAt: '', steps: [
+  { capability: 'desk/close', input: {}, card: { summary: 'Close 1' }, confirm: 'confirm', target: null, state, attempt: 0 }] });
+
+function fakeAgent() {
+  const seen: { kind: string; turn: TurnContext; p?: unknown }[] = [];
+  const agent: ChannelAgent = {
+    async respond(turn, emit) { seen.push({ kind: 'respond', turn }); await emit({ type: 'text', text: `you said: ${turn.event.type === 'message' ? turn.event.text : ''}`, final: true }); await emit({ type: 'card', card: { kind: 'plan', plan: plan() }, key: 'plan:p1' }); await emit({ type: 'done', reply: null }); },
+    async press(turn, p, emit) {
+      seen.push({ kind: 'press', turn, p });
+      if (turn.from?.oid !== 'person-0001') { await emit({ type: 'text', text: 'Only Pat can confirm it.', final: true }); return; }
+      await emit({ type: 'card', card: { kind: 'plan', plan: plan('done') }, key: 'plan:p1' });
+    }
+  };
+  return { agent, seen };
+}
+
+function teams(o: { routes?: Record<string, string[]>; unrouted?: 'nowhere' | 'all-shared' } = {}) {
+  const issuer = fakeIssuer({ endorsements: ['msteams'] });
+  const connector = fakeConnector();
+  const conversations = kvConversationStore(memoryStore<TeamsConversation>());
+  const telemetry = memoryTelemetry();
+  const { agent, seen } = fakeAgent();
+  const ch = createTeamsChannel({
+    connection: 'teams', appIds: [BOT_APP], verifier: createBotFrameworkVerifier({ appIds: [BOT_APP], tenants: [TEST_TENANT], keys: issuer.keys }),
+    connector, conversations, claims: memoryClaimStore(), posts: memoryStore(), agent, render: { universalActions: true, theme: { productName: 'Helper' } },
+    welcome: () => 'Hello, I can help.', routes: () => o.routes ?? {}, ...(o.unrouted ? { unrouted: o.unrouted } : {}), telemetry, stepUpUrl: () => 'https://chat.example.test/'
+  });
+  const post = (a: Record<string, unknown>, token?: string | null) => ch.http({ headers: token === null ? {} : { authorization: `Bearer ${token ?? botToken(issuer, a)}` }, body: a });
+  return { ch, connector, conversations, telemetry, seen, post, issuer };
+}
+
+describe('teams channel', () => {
+  it('refuses with a reason, runs a message once, keeps the conversation record, and updates a plan card in place', async () => {
+    const t = teams();
+    const a = activity({ text: 'hello' });
+    expect((await t.post(a, null)).status).toBe(401);
+    expect(t.telemetry.events.find(e => e.props.outcome === 'refused')?.props.reason).toBe('no_token');
+    expect((await t.post(a)).status).toBe(200);
+    expect((await t.post(a)).status).toBe(200);                                  // a duplicate
+    expect(t.seen.filter(s => s.kind === 'respond')).toHaveLength(1);
+    expect(t.connector.sent.map(s => s.activity.text ?? 'card')).toEqual(['you said: hello', 'card']);
+    expect(await t.conversations.personalFor('person-0001')).toMatchObject({ conversationId: 'a:person-0001', serviceUrl: 'https://smba.trafficmanager.net/test/' });
+    const press = activity({ invoke: 'adaptiveCard/action', value: { action: { verb: 'plan.run', data: { verb: 'plan.run', plan: 'p1', step: 0 } } } });
+    const r = await t.post(press);
+    expect(r.body).toMatchObject({ statusCode: 200, value: 'Working on it…' });
+    expect(t.seen.at(-1)).toMatchObject({ kind: 'press', p: { verb: 'plan.run', planId: 'p1', index: 0 } });
+    expect(t.connector.updated).toHaveLength(1);                                // the same card, updated
+  });
+
+  it('answers in a group chat only when mentioned; a press note from someone else goes to their 1:1 only', async () => {
+    const t = teams();
+    await t.post(activity({ text: 'hi', from: 'person-0002' }));                 // their 1:1 is on record
+    const sent = t.connector.sent.length;
+    await t.post(activity({ text: 'chatter', kind: 'groupChat', conversation: '19:group@thread.v2' }));
+    expect(t.connector.sent.length).toBe(sent);
+    await t.post(activity({ text: 'help', kind: 'groupChat', conversation: '19:group@thread.v2', mention: true }));
+    expect(t.connector.sent.at(-2)?.activity.text).toBe('you said: help');
+    await t.post(activity({ invoke: 'adaptiveCard/action', from: 'person-0002', kind: 'groupChat', conversation: '19:group@thread.v2', value: { action: { verb: 'plan.run', data: { plan: 'p1', step: 0 } } } }));
+    const last = t.connector.sent.at(-1)!;
+    expect(last).toMatchObject({ conversationId: 'a:person-0002', activity: { text: 'Only Pat can confirm it.' } });
+  });
+
+  it('welcomes once per conversation, and marks a blocked person', async () => {
+    const t = teams();
+    const add = activity({ type: 'conversationUpdate', membersAdded: [`28:${BOT_APP}`] });
+    await t.post(add);
+    await t.post({ ...add, id: 'm-other' });
+    expect(t.connector.sent.filter(s => s.activity.text === 'Hello, I can help.')).toHaveLength(1);
+    t.connector.failNext(403, 'MessageWritesBlocked');
+    const r = await t.ch.proactive.toPerson({ tenantId: TEST_TENANT as never, oid: 'person-0001' as never }, { text: 'digest' });
+    expect(r).toMatchObject({ ok: false, error: { code: 'blocked_by_user' } });
+    expect(await t.conversations.personalFor('person-0001')).toBeNull();
+  });
+
+  it('routes notices by data, sends once per notice version, and edits posted cards in place', async () => {
+    const t = teams({ routes: { changes: ['19:changes@thread.v2'] } });
+    await t.post(activity({ text: 'x', kind: 'groupChat', conversation: '19:changes@thread.v2', mention: true }));
+    await t.post(activity({ text: 'x', kind: 'groupChat', conversation: '19:alerts@thread.v2', mention: true }));
+    const before = t.connector.sent.length;
+    const notices = createNoticeService({ proactive: t.ch.proactive, store: memoryStore(), telemetry: memoryTelemetry() });
+    const card: CardModel = { kind: 'notice', tone: 'change', title: 'CH-1 Firewall change', facts: [] };
+    expect((await notices.publish({ id: 'change:1', version: 1, card, to: { route: 'changes' } })).filter(r => r.ok)).toHaveLength(1);
+    expect(t.connector.sent.slice(before).map(s => s.conversationId)).toEqual(['19:changes@thread.v2']);
+    expect(await notices.publish({ id: 'change:1', version: 1, card, to: { route: 'changes' } })).toEqual([]);
+    await notices.publish({ id: 'change:1', version: 2, card: { ...card, title: 'CH-1 Firewall change (moved)' }, to: { route: 'changes' } });
+    expect(t.connector.updated.at(-1)?.conversationId).toBe('19:changes@thread.v2');
+    expect(await notices.withdraw('change:1')).toBe(1);
+    const unrouted = await t.ch.proactive.toRoute('nothing', { text: 'x' }, { onceKey: 'n1' });
+    expect(unrouted).toEqual([]);
+  });
+});
+
+describe('web chat', () => {
+  it('streams the turn as lines, with cards as the web view model; refuses a bad token', async () => {
+    const { agent, seen } = fakeAgent();
+    const person = { oid: 'person-0001', tid: TEST_TENANT, scopes: ['Agent.Chat'], clientId: 'host', name: 'Pat' } as DelegatedPerson;
+    Object.defineProperty(person, 'token', { value: 'person-token' });
+    const web = createWebChannel({ connection: 'web', agent, telemetry: memoryTelemetry(),
+      authenticate: async h => (h.authorization === 'Bearer good' ? { ok: true, person } : { ok: false, reason: 'scope' }) });
+    expect((await web.http({ headers: {}, body: { text: 'hi' } })).status).toBe(401);
+    const r = await web.http({ headers: { authorization: 'Bearer good' }, body: { text: 'hello', conversationId: 'conv-0001' } });
+    const lines: Record<string, unknown>[] = [];
+    for await (const l of r.events!) lines.push(JSON.parse(l));
+    expect(lines.map(l => l.type)).toEqual(['text', 'card', 'done', 'end']);
+    expect(lines[1]).toMatchObject({ key: 'plan:p1', card: { kind: 'plan', blocks: [{ type: 'step', actions: [{ verb: 'plan.run' }] }] } });
+    expect(await seen[0]!.turn.assertion!()).toBe('person-token');
+    expect(seen[0]!.turn.channel.conversationId).toBe('person-0001:conv-0001');
+    expect(seen[0]!.turn.host.stepUp).toBe(true);
+  });
+});
+
+describe('mail, MCP and schedules', () => {
+  it('mail: answers by e-mail, links a plan to confirm elsewhere, and refuses outside senders', async () => {
+    const { agent, seen } = fakeAgent();
+    const sent: { to: string[]; text: string }[] = [];
+    const mail = createMailChannel({ connection: 'mailbox', agent, mail: { send: async m => { sent.push(m); return { id: 'x' }; } }, allowDomains: ['example.test'],
+      resolvePerson: async a => (a === 'pat@example.test' ? { tenantId: TEST_TENANT as never, oid: 'person-0001' as never } : null), confirmUrl: id => `https://chat.example.test/?plan=${id}`, telemetry: memoryTelemetry() });
+    expect(await mail.handle({ from: 'x@elsewhere.test', subject: 'hi', text: 'hi', messageId: 'm1' })).toBe('refused');
+    expect(await mail.handle({ from: 'pat@example.test', subject: 'printer', text: 'printer broken', messageId: 'm2' })).toBe('answered');
+    expect(seen[0]!.turn.host.confirm).toBe(false);
+    expect(seen[0]!.turn.assertion).toBeUndefined();
+    expect(sent[0]!.text).toContain('To confirm it, open: https://chat.example.test/?plan=p1');
+  });
+
+  it('MCP: ask the agent; a plan step runs only after the confirmation round trip', async () => {
+    const { agent, seen } = fakeAgent();
+    const receipts = createReceipts({ key: async () => new Uint8Array(32).fill(9), claims: memoryClaimStore() });
+    const server = createMcpServeChannel({ agentKey: 'helper', title: 'Helper', agent, receipts, resource: 'https://agent.example.test/mcp', authorizationServers: ['https://login.example.test'], telemetry: memoryTelemetry(),
+      authenticate: async () => ({ ok: true, caller: { person: { tenantId: TEST_TENANT as never, oid: 'person-0001' as never }, agent: 'agent:helper', roles: [], groups: [], channel: 'mcp', conversationId: 'c', correlationId: 'x', assertion: async () => 't' } }) });
+    const rpc = async (method: string, params: Record<string, unknown> = {}) => ((await server.http({ method: 'POST', headers: { authorization: 'Bearer t' }, body: { jsonrpc: '2.0', id: 1, method, params } })).body as { result: Record<string, unknown> }).result;
+    expect(((await rpc('tools/list')).tools as { name: string }[]).map(x => x.name)).toEqual(['ask_helper', 'run_plan_step']);
+    const asked = await rpc('tools/call', { name: 'ask_helper', arguments: { question: 'close 1' } });
+    expect(JSON.stringify(asked.structuredContent)).toContain('"plan":"p1"');
+    const first = await rpc('tools/call', { name: 'run_plan_step', arguments: { plan: 'p1', step: 0 } });
+    expect(first.structuredContent).toMatchObject({ status: 'confirmation_required' });
+    expect(seen.filter(s => s.kind === 'press')).toHaveLength(0);
+    await rpc('tools/call', { name: 'run_plan_step', arguments: { plan: 'p1', step: 0, confirmationToken: (first.structuredContent as { confirmationToken: string }).confirmationToken } });
+    expect(seen.filter(s => s.kind === 'press')).toHaveLength(1);
+  });
+
+  it('schedules run once per slot across instances', async () => {
+    let clock = Date.UTC(2026, 11, 3, 22, 30);                                   // Friday 09:30 in UTC+11
+    const ran: string[] = [];
+    const claims = memoryClaimStore();
+    const mk = () => createScheduler({ claims, telemetry: memoryTelemetry(), now: () => clock, jobs: [
+      { name: 'digest', at: { hour: 8, weekdays: [1, 2, 3, 4, 5], timezone: 'Etc/GMT-11' }, run: async () => { ran.push('digest'); } },
+      { name: 'notify', every: 120_000, run: async () => { ran.push('notify'); } }] });
+    await Promise.all([mk().tick(), mk().tick()]);
+    expect(ran.sort()).toEqual(['digest', 'notify']);
+    clock += 60_000; await mk().tick();
+    expect(ran).toHaveLength(2);
+    clock += 120_000; await mk().tick();
+    expect(ran.filter(x => x === 'notify')).toHaveLength(2);
+  });
+});
+
+export type { TurnOutput };

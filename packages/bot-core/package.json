@@ -1,7 +1,7 @@
 {
   "name": "@bbmumford/bot-core",
   "version": "0.0.0",
-  "description": "The Teams / Bot Connector channel: verify, acknowledge and queue, dedupe, welcome once, conversation store, proactive delivery, installs, SSO, notices.",
+  "description": "The channels: Teams (Bot Connector), web chat, e-mail, the agent as an MCP server, schedules, and notices updated in place.",
   "license": "MIT",
   "type": "module",
   "sideEffects": false,
@@ -24,6 +24,7 @@
   "dependencies": {
     "@bbmumford/bot-contracts": "0.0.0",
     "@bbmumford/core": "0.0.0",
-    "@bbmumford/bot-cards": "0.0.0"
+    "@bbmumford/bot-cards": "0.0.0",
+    "@bbmumford/mcp": "0.0.0"
   }
 }
