@@ -244,7 +244,11 @@ export function createAgent(o: AgentOptions): Agent {
       const c = await caller(turn);
       if (!c.person || !admits(a.audience, c)) return stop("That button isn't available to you.");
       const input = { ...off.input };
-      for (const k of off.fields) if (typeof p.values[k] === 'string') input[k] = p.values[k]!.trim();
+      for (const k of off.fields) {                     // an emptied field is left out (optional fields stay unset)
+        if (typeof p.values[k] !== 'string') continue;
+        const v = p.values[k]!.trim();
+        if (v) input[k] = v; else delete input[k];
+      }
       const port = await router.port(c);
       const e = env(turn, c, port);
       const t: Turn = { caller: c, name: nameOf(c), agent: a.key, conversationId: turn.channel.conversationId };
