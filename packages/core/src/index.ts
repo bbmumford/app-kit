@@ -14,4 +14,5 @@ export * from './http.js';
 export * from './tokens.js';
 export * from './jwt.js';
 export * from './stores.js';
+export * from './azure-table.js';
 export * from './telemetry.js';
