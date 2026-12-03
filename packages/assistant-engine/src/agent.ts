@@ -42,6 +42,8 @@ export interface AgentOptions {
   context?(turn: TurnContext, caller: Caller): Promise<string | null>;
   /** Buttons that open a one-step plan (`offer` / `quick`); without a store they can't be made. */
   offers?: KeyValueStore<PlanOffer>;
+  /** Can this person be reached in their own 1:1 chat (private tools asked for in a shared chat)? Default: yes. */
+  reachPrivately?(turn: TurnContext): Promise<boolean>;
 }
 
 export type Emit = (o: TurnOutput) => Promise<void>;
@@ -164,10 +166,24 @@ export function createAgent(o: AgentOptions): Agent {
           person: { name: nameOf(c), principal: `user:${personKey(c)}` }, openPlans: openPlanLines(open), notes: notes.map(n => n.text),
           extra: o.context ? await o.context(turn, c) : null
         });
+        // A private tool asked for in a shared chat: its card goes to the person's 1:1 chat, or it isn't drafted at all.
+        const isPrivate = (plan: { steps: { capability: string }[] }) => turn.channel.shared && plan.steps.some(s => port.entries.find(x => x.id === s.capability)?.private);
         const tools = assistantTools({
           entries: port.entries, caps: port, caller: c,
-          propose: steps => propose(e, t, steps), openPlans: () => o.plans.openPlans(a.key, turn.channel.conversationId),
-          onPlan: async plan => { await emit({ type: 'card', card: { kind: 'plan', plan } as CardModel, key: `plan:${plan.id}` }); },
+          propose: async steps => {
+            if (isPrivate({ steps: (Array.isArray(steps) ? steps : []).map(s => ({ capability: String(s?.capability ?? '') })) }) && o.reachPrivately && !(await o.reachPrivately(turn))) {
+              return { plan: null, note: null, error: 'That is drafted only in the person\'s own 1:1 chat with you, and they have none yet: tell them to message you 1:1 once, then ask again. Nothing was drafted.' };
+            }
+            const r = await propose(e, t, steps);
+            if (r.plan && isPrivate(r.plan)) r.data = `${String(r.data ?? '')} The card went to the person's own 1:1 chat with you, not this shared chat: say so in one line.`;
+            return r;
+          },
+          openPlans: () => o.plans.openPlans(a.key, turn.channel.conversationId),
+          onPlan: async plan => {
+            const priv = isPrivate(plan);
+            await emit({ type: 'card', card: { kind: 'plan', plan } as CardModel, key: `plan:${plan.id}`, ...(priv ? { private: true } : {}) });
+            return priv ? 'I’ve put the card in our 1:1 chat: nothing happens until you press its button there.' : undefined;
+          },
           onDirect: async (entry, _input, ok) => { await o.audit.write({ correlationId: turn.correlationId, who: `user:${personKey(c)}`, via: c.agent, roles: c.roles, op: entry.id, decision: ok ? 'done' : 'failed' }); },
           onStepUp: async (claims, reason) => { await emit({ type: 'stepUp', claims: claims ?? '', reason }); }
         });

@@ -54,8 +54,11 @@ const text = {
   unknownTool: (n: string) => `Unknown tool ${n}. Use only the tools you were given.`,
   cardShown: 'Here’s the card: nothing happens until you press its button.',
   tooLong: 'That took more steps than I can do in one go: tell me which part to do first.',
-  tooMany: (n: number) => `Too many tool calls at once: at most ${n} a round. Call fewer.`
+  tooMany: (n: number) => `Too many tool calls at once: at most ${n} a round. Call fewer.`,
+  fakeEngineLine: 'Your last reply contained a record line such as [PROPOSED …] or [DONE …]. Only the system writes those, and nothing was proposed or done. Answer again: call propose to draft a change, or answer in plain words without those lines.'
 };
+/** The engine's own record lines, which only the system writes. */
+const ENGINE_LINE = /\[(PROPOSED|DONE|UNVERIFIED|FAILED|UNKNOWN|SKIPPED|CANCELLED)\b[^\]\n]*\]/;
 
 export async function runTurn(d: TurnDeps, userText: string, images: { dataUrl: string }[] = []): Promise<TurnResult> {
   const content: string | ContentPart[] = images.length
@@ -66,7 +69,7 @@ export async function runTurn(d: TurnDeps, userText: string, images: { dataUrl: 
   const byName = new Map(d.tools.map(t => [t.name, t]));
   const calls: TurnResult['calls'] = [];
   const citations: Citation[] = [];
-  let cards = 0;
+  let cards = 0, faked = false;
   const rounds = d.maxRounds ?? TURN_LIMITS.rounds;
   const perRound = d.maxToolCallsPerRound ?? TURN_LIMITS.callsPerRound;
   for (let round = 1; round <= rounds; round++) {
@@ -76,7 +79,13 @@ export async function runTurn(d: TurnDeps, userText: string, images: { dataUrl: 
       ...(d.tier ? { tier: d.tier } : {}), ...(d.signal ? { signal: d.signal } : {}) });
     d.metric('engine.model', { round, prompt: out.usage.prompt, cached: out.usage.cached, completion: out.usage.completion, deployment: out.deployment });
     if (!out.toolCalls.length) {
-      const reply = (out.content || '').trim() || null;
+      let reply = (out.content || '').trim() || null;
+      // A reply that imitates the engine's own record lines ("[PROPOSED …]", "[DONE …]") claims what never happened:
+      // it is not sent; the model is told once and asked again, and a second one loses those lines.
+      if (reply && ENGINE_LINE.test(reply)) {
+        if (!faked && round < rounds) { faked = true; messages.push({ role: 'assistant', content: reply }, { role: 'system', content: text.fakeEngineLine }); d.metric('engine.fake_record', { round }); continue; }
+        reply = reply.replace(new RegExp(ENGINE_LINE.source, 'g'), '').trim() || null;
+      }
       if (reply) await d.memory('assistant', reply);
       return { reply, calls, cards, rounds: round, citations };
     }

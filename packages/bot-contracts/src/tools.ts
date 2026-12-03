@@ -36,6 +36,9 @@ export interface ToolSpec {
   confirm: ConfirmLevel;
   /** Rights from the agent's fixed grant set this tool needs (tool packs that run as the agent). */
   needs?: string[];
+  /** Asked for in a shared chat, its plan card goes only to the person's own 1:1 chat with the agent (an
+   *  acknowledgement in a team's alerts chat): the shared chat sees only the record it changes. */
+  private?: boolean;
   /** Input paths never stored or logged (personal, secret). */
   redact?: string[];
 }

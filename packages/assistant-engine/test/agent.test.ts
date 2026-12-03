@@ -11,7 +11,7 @@ import {
 const TENANT = 't' as TenantId;
 const receipts = createReceipts({ key: async () => new Uint8Array(32).fill(1), claims: memoryClaimStore() });
 
-function deskSource() {
+function deskSource(o: { privateClose?: boolean } = {}) {
   const tickets = new Map([['1', { status: 'Open', subject: 'Printer jam' }]]);
   const readers: (string | undefined)[] = [];
   let closeWorks = true;
@@ -25,7 +25,7 @@ function deskSource() {
             readers.push(x.caller.person?.email);
             return i.id === '7' ? outcome({ id: i.id }, { card: { kind: 'facts', title: 'Ticket 7', facts: [] } }) : { id: i.id, ...tickets.get(i.id) };
           } },
-        { spec: { name: 'close_ticket', title: 'Close a ticket', description: 'Close it.', risk: 'external-write', confirm: 'confirm', input: { type: 'object', required: ['id'], properties: { id: { type: 'string' } } } },
+        { spec: { name: 'close_ticket', title: 'Close a ticket', description: 'Close it.', risk: 'external-write', confirm: 'confirm', input: { type: 'object', required: ['id'], properties: { id: { type: 'string' } } }, ...(o.privateClose ? { private: true } : {}) },
           async describe(i: { id: string }) { return { summary: `Close ticket ${i.id} (${tickets.get(i.id)?.subject})` }; },
           async precheck(i: { id: string }) { return tickets.has(i.id) ? null : `There's no ticket ${i.id}.`; },
           async run(i: { id: string }) { if (closeWorks) tickets.get(i.id)!.status = 'Closed'; return outcome({ ok: true }, { acted: true }); },
@@ -63,14 +63,14 @@ function scripted(script: ChatOut[]): ModelPort & { asked: unknown[] } {
 const call = (name: string, args: unknown, id = name): ChatOut => ({ content: null, toolCalls: [{ id, name, arguments: JSON.stringify(args) }], usage: { prompt: 1, cached: 0, completion: 1 }, deployment: 'chat-1' });
 const reply = (text: string): ChatOut => ({ content: text, toolCalls: [], usage: { prompt: 1, cached: 0, completion: 1 }, deployment: 'chat-1' });
 
-function setup(model: ModelPort, b = bundle()) {
-  const desk = deskSource();
+function setup(model: ModelPort, b = bundle(), o: { privateClose?: boolean; reach?: boolean } = {}) {
+  const desk = deskSource(o);
   const memory = kvMemoryStore({ history: memoryStore(), notes: memoryStore(), personDays: 90 });
   const plans = kvPlanStore(memoryStore(), memoryClaimStore());
   const telemetry = memoryTelemetry();
   const audit = memoryAudit();
   const sources = new Map([['desk', desk.source], ['memory', memoryToolSource({ agent: 'helper', memory, receipts })]]);
-  const agent = createAgent({ definitions: { current: () => ({ bundle: b, source: 'image', loadedAt: '' }) }, sources, model, plans, memory, claims: memoryClaimStore(), telemetry, audit, offers: memoryStore(),
+  const agent = createAgent({ definitions: { current: () => ({ bundle: b, source: 'image', loadedAt: '' }) }, sources, model, plans, memory, claims: memoryClaimStore(), telemetry, audit, offers: memoryStore(), ...(o.reach !== undefined ? { reachPrivately: async () => o.reach! } : {}),
     who: { resolve: async t => ({ roles: t.from?.oid === 'tech' ? ['technician'] : [], groups: [], email: `${t.from?.oid}@Example.test` }) } });
   return { agent, desk, memory, plans, telemetry, audit };
 }
@@ -145,6 +145,35 @@ describe('agent', () => {
     await s.agent.respond(turnOf('show ticket 7'), c.emit);
     expect(cards(c.out)).toEqual([{ kind: 'facts', title: 'Ticket 7', facts: [] }]);
     expect(JSON.stringify(model.asked.at(-1))).toContain('{\\"id\\":\\"7\\"}');
+  });
+
+  it('a reply that imitates an engine record line is not sent: the model is asked again once, then the lines are dropped', async () => {
+    const model = scripted([reply('[PROPOSED plan p9: desk/close_ticket] Done, closed.'), reply('I haven\'t closed it yet: want me to draft it?')]);
+    const s = setup(model);
+    const r = await s.agent.respond(turnOf('close ticket 1'), collect().emit);
+    expect(r?.reply).toBe('I haven\'t closed it yet: want me to draft it?');
+    expect(JSON.stringify(model.asked[1])).toContain('Only the system writes those');
+    const again = setup(scripted([reply('[DONE desk/close_ticket] All closed.'), reply('[DONE desk/close_ticket] Closed it.')]));
+    expect((await again.agent.respond(turnOf('close ticket 1'), collect().emit))?.reply).toBe('Closed it.');
+  });
+
+  it('a private tool asked for in a shared chat: the card goes to the person\'s 1:1 chat, or nothing is drafted without one', async () => {
+    const shared = (t: TurnContext): TurnContext => ({ ...t, channel: { ...t.channel, conversationKind: 'group', shared: true } });
+    const ask = () => [call('propose', { steps: [{ capability: 'desk/close_ticket', input: { id: '1' } }] })];
+    const s = setup(scripted([...ask(), reply('I can only do that in our 1:1 chat.')]), bundle(), { privateClose: true, reach: false });
+    const c = collect();
+    const r = await s.agent.respond(shared(turnOf('close ticket 1')), c.emit);
+    expect(cards(c.out)).toEqual([]);
+    expect(r?.reply).toBe('I can only do that in our 1:1 chat.');
+    const s2 = setup(scripted(ask()), bundle(), { privateClose: true, reach: true });
+    const c2 = collect();
+    const r2 = await s2.agent.respond(shared(turnOf('close ticket 1')), c2.emit);
+    expect(c2.out.find(x => x.type === 'card')).toMatchObject({ private: true, key: expect.stringMatching(/^plan:/) });
+    expect(r2?.reply).toMatch(/our 1:1 chat/);
+    const s3 = setup(scripted(ask()), bundle(), { privateClose: true, reach: false });
+    const c3 = collect();
+    await s3.agent.respond(turnOf('close ticket 1'), c3.emit);                    // asked in the 1:1 chat itself: an ordinary card
+    expect(c3.out.find(x => x.type === 'card')).not.toHaveProperty('private');
   });
 
   it('a card button opens a one-step plan as the presser: a confirm-level step runs at once, a typed one waits on its card', async () => {

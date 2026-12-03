@@ -20,8 +20,8 @@ export interface ToolDeps {
   caller: Caller;
   propose(steps: StepCall[]): Promise<EngineResult>;
   openPlans(): Promise<Plan[]>;
-  /** The plan was stored: post its card (the channel records where). */
-  onPlan?(plan: Plan, superseded: Plan[]): Promise<void>;
+  /** The plan was stored: post its card (the channel records where). A string replaces the closing line. */
+  onPlan?(plan: Plan, superseded: Plan[]): Promise<void | string>;
   /** A direct write ran: audit it. */
   onDirect?(entry: ToolEntry, input: Record<string, unknown>, ok: boolean): Promise<void>;
   /** The owning app asked for a step-up while drafting. */
@@ -56,8 +56,8 @@ export function assistantTools(d: ToolDeps): AgentTool[] {
       const r = await d.propose((args.steps as StepCall[]) || []);
       if (r.stepUp) await d.onStepUp?.(r.stepUp.claims, r.stepUp.reason);
       if (r.error || !r.plan) return { data: { error: r.error }, terminal: false };          // nothing shown: the model explains
-      await d.onPlan?.(r.plan, r.superseded ?? []);
-      return { data: r.data, reply: `Here’s the card: ${r.plan.steps.length === 1 ? 'nothing happens until you press its button' : 'each step runs only when you press its button'}.` };
+      const line = await d.onPlan?.(r.plan, r.superseded ?? []);
+      return { data: r.data, reply: typeof line === 'string' ? line : `Here’s the card: ${r.plan.steps.length === 1 ? 'nothing happens until you press its button' : 'each step runs only when you press its button'}.` };
     }
   });
   tools.push({
