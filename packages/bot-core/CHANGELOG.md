@@ -1,5 +1,9 @@
 # @bbmumford/bot-core
 
+## 0.2.1
+
+- Released with the kit; no changes in this package.
+
 ## 0.2.0
 
 - Added: Teams single sign-on through the Bot Framework token service (`botTokenService`; the channel's `sso` option answers `signin/tokenExchange` and `signin/verifyState`, sends the sign-in card once an hour in a 1:1 chat when no token is held, and hands tools the person's token).

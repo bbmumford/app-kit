@@ -13,14 +13,15 @@ const receipts = createReceipts({ key: async () => new Uint8Array(32).fill(1), c
 
 function deskSource() {
   const tickets = new Map([['1', { status: 'Open', subject: 'Printer jam' }]]);
+  const readers: (string | undefined)[] = [];
   let closeWorks = true;
   return {
-    tickets, breakClose: () => { closeWorks = false; },
+    tickets, readers, breakClose: () => { closeWorks = false; },
     source: createToolSource({
       key: 'desk', kind: 'tool-pack', receipts,
       tools: [
         { spec: { name: 'get_ticket', title: 'Get a ticket', description: 'One ticket by number.', risk: 'read', confirm: 'none', input: { type: 'object', required: ['id'], properties: { id: { type: 'string' } } } },
-          async run(i: { id: string }) { return { id: i.id, ...tickets.get(i.id) }; } },
+          async run(i: { id: string }, x) { readers.push(x.caller.person?.email); return { id: i.id, ...tickets.get(i.id) }; } },
         { spec: { name: 'close_ticket', title: 'Close a ticket', description: 'Close it.', risk: 'external-write', confirm: 'confirm', input: { type: 'object', required: ['id'], properties: { id: { type: 'string' } } } },
           async describe(i: { id: string }) { return { summary: `Close ticket ${i.id} (${tickets.get(i.id)?.subject})` }; },
           async precheck(i: { id: string }) { return tickets.has(i.id) ? null : `There's no ticket ${i.id}.`; },
@@ -67,7 +68,7 @@ function setup(model: ModelPort, b = bundle()) {
   const audit = memoryAudit();
   const sources = new Map([['desk', desk.source], ['memory', memoryToolSource({ agent: 'helper', memory, receipts })]]);
   const agent = createAgent({ definitions: { current: () => ({ bundle: b, source: 'image', loadedAt: '' }) }, sources, model, plans, memory, claims: memoryClaimStore(), telemetry, audit,
-    who: { resolve: async t => ({ roles: t.from?.oid === 'tech' ? ['technician'] : [], groups: [] }) } });
+    who: { resolve: async t => ({ roles: t.from?.oid === 'tech' ? ['technician'] : [], groups: [], email: `${t.from?.oid}@Example.test` }) } });
   return { agent, desk, memory, plans, telemetry, audit };
 }
 
@@ -110,6 +111,7 @@ describe('agent', () => {
     const c = collect();
     const r = await s.agent.respond(turnOf('close ticket 1'), c.emit);
     expect(r?.calls.map(x => x.name)).toEqual(['get_ticket', 'propose']);
+    expect(s.desk.readers).toEqual(['tech@example.test']);                      // the channel carried no e-mail: the resolver's
     const card = cards(c.out)[0] as Extract<CardModel, { kind: 'plan' }>;
     expect(card.plan.steps[0]).toMatchObject({ card: { summary: 'Close ticket 1 (Printer jam)' }, confirm: 'confirm', state: 'proposed' });
     expect(s.desk.tickets.get('1')!.status).toBe('Open');

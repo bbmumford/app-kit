@@ -1,5 +1,9 @@
 # @bbmumford/assistant-engine
 
+## 0.2.1
+
+- Added: the who-resolver may return the person's e-mail, used when the channel didn't carry one (Teams). Display and mail only, never an identity decision.
+
 ## 0.2.0
 
 - Fixed: a refused `propose` no longer ends the turn. No card was shown, so the model now reads the reason and answers the person (it used to end with the "card shown" reply).

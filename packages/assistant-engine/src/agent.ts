@@ -19,7 +19,9 @@ import { admits, createToolRouter, type ToolRouter } from './router.js';
 import { assistantTools, catalogueLines, openPlanLines } from './tools.js';
 import { runTurn, type TurnResult } from './turn.js';
 
-export interface WhoResolver { resolve(turn: TurnContext): Promise<{ roles: string[]; groups: string[]; name?: string }> }
+/** The person's roles and groups for the agent's own policy, and the name and e-mail a channel didn't carry (display and
+ *  mail only: never an identity decision). */
+export interface WhoResolver { resolve(turn: TurnContext): Promise<{ roles: string[]; groups: string[]; name?: string; email?: string }> }
 
 export interface AgentOptions {
   definitions: Pick<DefinitionLoader, 'current'>;
@@ -65,9 +67,10 @@ export function createAgent(o: AgentOptions): Agent {
   const router = createToolRouter({ definitions: () => ({ agent: defs().agentDefinition, skills: defs().skills }), sources: o.sources });
 
   async function caller(turn: TurnContext): Promise<Caller> {
-    const w = turn.from ? await o.who.resolve(turn) : { roles: [], groups: [] };
+    const w: Awaited<ReturnType<WhoResolver['resolve']>> = turn.from ? await o.who.resolve(turn) : { roles: [], groups: [] };
     return {
-      person: turn.from ? { ...turn.from, ...(w.name && !turn.from.name ? { name: w.name } : {}) } : null, agent: agentPrincipal(key),
+      person: turn.from ? { ...turn.from, ...(w.name && !turn.from.name ? { name: w.name } : {}), ...(w.email && !turn.from.email ? { email: w.email.toLowerCase() } : {}) } : null,
+      agent: agentPrincipal(key),
       ...(turn.assertion ? { assertion: turn.assertion } : {}), roles: w.roles, groups: w.groups,
       channel: turn.channel.kind, conversationId: turn.channel.conversationId, correlationId: turn.correlationId
     };

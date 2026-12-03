@@ -1,5 +1,9 @@
 # @bbmumford/teams-app
 
+## 0.2.1
+
+- Released with the kit; no changes in this package.
+
 ## 0.2.0
 
 - Released with the kit; no changes in this package.

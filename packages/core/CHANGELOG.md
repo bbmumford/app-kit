@@ -1,5 +1,9 @@
 # @bbmumford/core
 
+## 0.2.1
+
+- Released with the kit; no changes in this package.
+
 ## 0.2.0
 
 - Added: `keyVaultSecrets` (secrets by name as the app's own identity), and wall-clock times in a named time zone (`toLocalStamp`, `fromLocalStamp`, `formatLocalWindow`), daylight saving included.
