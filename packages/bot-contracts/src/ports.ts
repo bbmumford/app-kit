@@ -40,7 +40,8 @@ export interface Notice {
   /** Same id + same version = no resend; a new version updates the posted cards in place. */
   version: number;
   card: CardModel;
-  to: { route?: string; people?: PersonRef[]; emails?: { subject: string; html: string; text: string; to: string[]; bcc?: string[] } };
+  /** `exclude`: conversations of the route left out (the chat the thing was asked in already has its own card). */
+  to: { route?: string; exclude?: string[]; people?: PersonRef[]; emails?: { subject: string; html: string; text: string; to: string[]; bcc?: string[] } };
 }
 export interface NoticeService {
   publish(n: Notice): Promise<DeliveryResult[]>;

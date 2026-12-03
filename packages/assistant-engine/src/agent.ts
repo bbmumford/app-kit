@@ -7,10 +7,10 @@
 //   (refused, not stored, never sent to the model).
 // - The turn: persona, rules and skill instructions from the definitions; the reasoning tier for multi-step asks.
 // - Output is neutral (text, cards, citations, step-up) through `emit`; the channel renders it.
-import type { Caller, CardModel, KitErrorCode, Plan, ToolSource, TurnContext, TurnOutput } from '@bbmumford/bot-contracts';
+import type { Caller, CardAction, CardInput, CardModel, KitErrorCode, Plan, PlanOffer, StepSettlement, ToolSource, TurnContext, TurnOutput } from '@bbmumford/bot-contracts';
 import { friendlyMessage, agentPrincipal } from '@bbmumford/bot-contracts';
-import { newId, type AuditSink, type ClaimStore, type Telemetry } from '@bbmumford/core';
-import { cancelPlan, propose, repairStale, runStep, skipStep, type EngineEnv, type EngineResult, type PlanStore, type Turn } from './engine.js';
+import { newId, type AuditSink, type ClaimStore, type KeyValueStore, type Telemetry } from '@bbmumford/core';
+import { cancelPlan, propose, repairStale, runStep, settleStep, skipStep, type EngineEnv, type EngineResult, type PlanStore, type Turn } from './engine.js';
 import type { DefinitionLoader } from './definitions.js';
 import { looksLikeSecret, type MemoryStore } from './memory.js';
 import { ModelError, type ChatMessage, type ModelPort } from './model.js';
@@ -40,11 +40,27 @@ export interface AgentOptions {
   staleMinutes?: number;
   /** Extra dynamic context for the prompt (open items, the person's queue size …). */
   context?(turn: TurnContext, caller: Caller): Promise<string | null>;
+  /** Buttons that open a one-step plan (`offer` / `quick`); without a store they can't be made. */
+  offers?: KeyValueStore<PlanOffer>;
 }
 
 export type Emit = (o: TurnOutput) => Promise<void>;
 
 export interface AgentPress { verb: 'plan.run' | 'plan.skip' | 'plan.cancel' | 'plan.refresh'; planId: string; index?: number; typed?: string | null }
+
+/** A button on one of the app's own cards that opens a one-step plan as whoever presses it. */
+export interface OfferSpec {
+  /** The tool's id in the router (`<source>/<tool>`). */
+  capability: string;
+  /** The fixed input. Inputs listed in `form` start from these values and are the only ones the presser may change. */
+  input: Record<string, unknown>;
+  title: string;
+  /** The form's inputs (ids are input keys) and its submit button's title (default "Confirm"). */
+  form?: { inputs: CardInput[]; submit?: string };
+  style?: 'positive' | 'destructive';
+  /** How long the button works (default 7 days). */
+  ttlHours?: number;
+}
 
 export interface Agent {
   readonly key: string;
@@ -56,6 +72,14 @@ export interface Agent {
   /** Timer: running steps cut off become unknown; returns the plans whose cards need redrawing. */
   repairStale(): Promise<Plan[]>;
   caller(turn: TurnContext): Promise<Caller>;
+  /** A button for one of the app's own cards (an alert's "Log a ticket"): the offer is kept; the button carries its id. */
+  offer(spec: OfferSpec): Promise<CardAction>;
+  /** That button pressed: a one-step plan drafted as the presser, from the offer and the form's values. The press was
+   *  the confirmation, so a step at the `confirm` level runs at once; a typed or destructive one waits on its card. */
+  quick(turn: TurnContext, p: { offer: string; values: Record<string, string> }, emit: Emit): Promise<EngineResult>;
+  /** A background result for a step that read back "still running" (see `settleStep`): the plan to redraw, null when
+   *  that step no longer waits, 'busy' when the press is still being recorded (try again later). */
+  settle(planId: string, index: number, attempt: number, r: StepSettlement): Promise<Plan | null | 'busy'>;
 }
 
 const say = async (emit: Emit, text: string) => { await emit({ type: 'text', text, final: true }); await emit({ type: 'done', reply: text }); };
@@ -92,6 +116,13 @@ export function createAgent(o: AgentOptions): Agent {
     return false;
   }
   const errorText = (code: KitErrorCode, cid: string) => friendlyMessage(code, cid);
+  /** The audit line for a step a press ran (not for a press that ran nothing). */
+  async function audited(turn: TurnContext, c: Caller, r: EngineResult, index: number) {
+    const step = r.plan?.steps[index];
+    if (!step || r.note !== null || r.data === 'already running' || r.data === 'attempt already taken' || !['done', 'unverified', 'failed', 'unknown'].includes(step.state)) return;
+    await o.audit.write({ correlationId: turn.correlationId, who: `user:${personKey(c)}`, via: c.agent, roles: c.roles, op: step.capability,
+      ...(step.target ? { target: step.target } : {}), decision: step.state === 'done' ? 'done' : step.state === 'unverified' ? 'unverified' : 'failed', ...(step.evidence ? { detail: step.evidence } : {}) });
+  }
 
   return {
     key,
@@ -174,15 +205,63 @@ export function createAgent(o: AgentOptions): Agent {
       if (r.notProposer) { if (r.note) await emit({ type: 'text', text: r.note, final: true }); }
       else if (r.plan) {
         await emit({ type: 'card', card: { kind: 'plan', plan: r.plan, ...(r.note ? { note: r.note } : {}) }, key: `plan:${r.plan.id}` });
-        const step = p.index !== undefined ? r.plan.steps[p.index] : undefined;
-        if (p.verb === 'plan.run' && step && r.note === null && r.data !== 'already running' && r.data !== 'attempt already taken'
-          && ['done', 'unverified', 'failed', 'unknown'].includes(step.state)) {
-          await o.audit.write({ correlationId: turn.correlationId, who: `user:${personKey(c)}`, via: c.agent, roles: c.roles, op: step.capability,
-            ...(step.target ? { target: step.target } : {}), decision: step.state === 'done' ? 'done' : step.state === 'unverified' ? 'unverified' : 'failed', ...(step.evidence ? { detail: step.evidence } : {}) });
-        }
+        if (p.verb === 'plan.run' && p.index !== undefined) await audited(turn, c, r, p.index);
       } else if (r.note) await emit({ type: 'text', text: r.note, final: true });
       if (r.stepUp) await emit({ type: 'stepUp', claims: r.stepUp.claims ?? '', reason: r.stepUp.reason });
       await emit({ type: 'done', reply: null });
+      return r;
+    },
+    async offer(spec) {
+      if (!o.offers) throw new Error('This agent has no store for card buttons (offers).');
+      const id = newId('offer');
+      const inputs = (spec.form?.inputs ?? []).map(i => ({ ...i, ...(i.value === undefined && spec.input[i.id] !== undefined && spec.input[i.id] !== null ? { value: String(spec.input[i.id]) } : {}) }));
+      const off: PlanOffer = { id, capability: spec.capability, input: { ...spec.input }, fields: inputs.map(i => i.id), expiresAt: new Date(now() + (spec.ttlHours ?? 168) * 3_600_000).toISOString() };
+      await o.offers.put(id, off);
+      return { title: spec.title, verb: 'plan.quick', data: { offer: id }, ...(spec.style ? { style: spec.style } : {}), form: { inputs, submit: spec.form?.submit ?? 'Confirm' } };
+    },
+    async quick(turn, p, emit) {
+      const a = defs().agentDefinition;
+      const stop = async (text: string): Promise<EngineResult> => { await emit({ type: 'text', text, final: true }); await emit({ type: 'done', reply: null }); return { plan: null, note: text }; };
+      const off = o.offers ? (await o.offers.get(String(p.offer)))?.value ?? null : null;
+      if (!off || Date.parse(off.expiresAt) < now()) return stop('That button has expired: ask me instead.');
+      if (!a.enabled) return stop(errorText('disabled', turn.correlationId));
+      const c = await caller(turn);
+      if (!c.person || !admits(a.audience, c)) return stop("That button isn't available to you.");
+      const input = { ...off.input };
+      for (const k of off.fields) if (typeof p.values[k] === 'string') input[k] = p.values[k]!.trim();
+      const port = await router.port(c);
+      const e = env(turn, c, port);
+      const t: Turn = { caller: c, name: nameOf(c), agent: a.key, conversationId: turn.channel.conversationId };
+      const made = await propose(e, t, [{ capability: off.capability, input }]);
+      if (!made.plan) return stop(`That didn't go through: ${made.error ?? 'it was refused'}.`);
+      const step = made.plan.steps[0]!;
+      const info = port.info(off.capability);
+      let r: EngineResult = made;
+      if (step.confirm === 'confirm' && !step.shadow && info?.risk !== 'destructive') {
+        await emit({ type: 'card', card: { kind: 'plan', plan: made.plan, busy: 0 }, key: `plan:${made.plan.id}` });
+        r = await runStep(e, t, { planId: made.plan.id, index: 0 });
+        if (r.plan) await audited(turn, c, r, 0);
+      }
+      if (r.plan) await emit({ type: 'card', card: { kind: 'plan', plan: r.plan, ...(r.note ? { note: r.note } : {}) }, key: `plan:${r.plan.id}` });
+      else if (r.note) await emit({ type: 'text', text: r.note, final: true });
+      if (r.stepUp) await emit({ type: 'stepUp', claims: r.stepUp.claims ?? '', reason: r.stepUp.reason });
+      await emit({ type: 'done', reply: null });
+      return r;
+    },
+    async settle(planId, index, attempt, result) {
+      const plan = await o.plans.get(planId);
+      if (!plan) return null;
+      const oid = plan.principal.replace(/^user:/, '');
+      const caps = { info: () => null, prepare: async () => ({ ok: false }), invoke: async () => ({ ok: false }) };
+      const r = await settleStep({ store: o.plans, caps, now, newId: () => newId('plan'), ttlHours: o.ttlHours ?? 24, staleMinutes: o.staleMinutes ?? 5,
+        memory: line => o.memory.append(plan.agent, plan.conversationId, oid, [{ role: 'system', content: line }]),
+        metric: (name, data) => o.telemetry.event(name, { agent: plan.agent, ...Object.fromEntries(Object.entries(data).map(([k, v]) => [k, typeof v === 'object' ? JSON.stringify(v) : v as string])) }) },
+      planId, index, attempt, result);
+      if (r && r !== 'busy') {
+        const s = r.steps[index]!;
+        await o.audit.write({ correlationId: `settle:${planId}`, who: plan.principal, via: agentPrincipal(key), roles: [], op: s.capability, ...(s.target ? { target: s.target } : {}),
+          decision: s.state === 'done' ? 'done' : s.state === 'unverified' ? 'unverified' : 'failed', ...(s.evidence ? { detail: s.evidence } : {}) });
+      }
       return r;
     },
     async repairStale() {

@@ -8,7 +8,7 @@ import type {
   ActivityId, CardModel, ChannelRef, ConversationId, Delivery, DeliveryResult, HostAbilities, OutboundMessage, PersonRef, ProactiveSender, TurnContext, TurnOutput
 } from '@bbmumford/bot-contracts';
 import { kitError } from '@bbmumford/bot-contracts';
-import { attachment, typedOf, type RenderOptions } from '@bbmumford/bot-cards';
+import { attachment, formValues, typedOf, type RenderOptions } from '@bbmumford/bot-cards';
 import { newId, type ClaimStore, type KeyValueStore, type Telemetry } from '@bbmumford/core';
 import type { InboundAuthenticator } from './teams-auth.js';
 import type { TeamsSso } from './teams-sso.js';
@@ -21,6 +21,8 @@ export type PlanVerb = 'plan.run' | 'plan.skip' | 'plan.cancel' | 'plan.refresh'
 export interface ChannelAgent {
   respond(turn: TurnContext, emit: Emit): Promise<unknown>;
   press(turn: TurnContext, p: { verb: PlanVerb; planId: string; index?: number; typed?: string | null }, emit: Emit): Promise<unknown>;
+  /** A button that opens a one-step plan (`plan.quick` with an offer id and the form's values). */
+  quick?(turn: TurnContext, p: { offer: string; values: Record<string, string> }, emit: Emit): Promise<unknown>;
 }
 /** The app's own card verbs (an alert's Acknowledge …). Return true when handled. */
 export type ActionHandler = (turn: TurnContext, emit: Emit) => Promise<boolean>;
@@ -206,6 +208,10 @@ export function createTeamsChannel(o: TeamsChannelOptions): TeamsChannel {
       return;
     }
     if (ev.type === 'action') {
+      if (ev.verb === 'plan.quick' && typeof ev.data.offer === 'string' && o.agent.quick) {
+        await o.agent.quick(turn, { offer: ev.data.offer, values: formValues(ev.data) }, emit);
+        return;
+      }
       if (ev.verb.startsWith('plan.') && typeof ev.data.plan === 'string') {
         const index = typeof ev.data.step === 'number' ? ev.data.step : ev.data.step !== undefined ? Number(ev.data.step) : undefined;
         await o.agent.press(turn, { verb: ev.verb as PlanVerb, planId: ev.data.plan, ...(index !== undefined ? { index, typed: typedOf(ev.data, index) } : {}) }, emit);

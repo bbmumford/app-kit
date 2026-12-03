@@ -1,5 +1,10 @@
 # @bbmumford/bot-core
 
+## 0.3.0
+
+- Added: notices leave out the route's conversations listed in `to.exclude`.
+- Added: the Teams and web channels pass a `plan.quick` press (an offer id and the form's values) to the agent's `quick`.
+
 ## 0.2.1
 
 - Released with the kit; no changes in this package.

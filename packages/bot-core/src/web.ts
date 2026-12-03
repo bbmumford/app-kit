@@ -8,7 +8,7 @@ import { toWebView } from '@bbmumford/bot-cards';
 import { newId, type DelegatedPerson, type DelegatedRefusal, type Telemetry } from '@bbmumford/core';
 import type { ChannelAgent, PlanVerb } from './teams.js';
 
-export interface WebChatRequest { conversationId?: string; text?: string; action?: { verb: string; plan?: string; step?: number; typed?: string } }
+export interface WebChatRequest { conversationId?: string; text?: string; action?: { verb: string; plan?: string; step?: number; typed?: string; offer?: string; values?: Record<string, string> } }
 export interface WebChatResponse { status: number; headers: Record<string, string>; events: AsyncIterable<string> | null; body?: unknown }
 
 export interface WebChannelOptions {
@@ -62,7 +62,10 @@ export function createWebChannel(o: WebChannelOptions) {
         try {
           if (b.action) {
             const a = b.action;
-            if (!a.verb.startsWith('plan.') || typeof a.plan !== 'string') await emit({ type: 'text', text: "That isn't something I can do here.", final: true });
+            if (a.verb === 'plan.quick' && typeof a.offer === 'string' && o.agent.quick) {
+              const values = Object.fromEntries(Object.entries(a.values ?? {}).filter(([, v]) => typeof v === 'string').map(([k, v]) => [k, String(v).slice(0, 6000)]));
+              await o.agent.quick(turn, { offer: a.offer, values }, emit);
+            } else if (!a.verb.startsWith('plan.') || typeof a.plan !== 'string') await emit({ type: 'text', text: "That isn't something I can do here.", final: true });
             else await o.agent.press(turn, { verb: a.verb as PlanVerb, planId: a.plan, ...(typeof a.step === 'number' ? { index: a.step } : {}), ...(a.typed ? { typed: a.typed } : {}) }, emit);
           } else await o.agent.respond(turn, emit);
         } catch (e) {

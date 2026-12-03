@@ -59,3 +59,15 @@ export interface Plan {
 
 export const nextIndex = (p: Plan): number => p.steps.findIndex(s => OPEN_STEP.includes(s.state));
 export const lockKey = (planId: string, index: number, attempt: number): string => `${planId}:s${index}:a${attempt}`;
+/** A tool's idempotency key back to its plan step (a tool that finishes in the background reports to that step later). */
+export function parseLockKey(key: string | undefined): { planId: string; index: number; attempt: number } | null {
+  const m = /^(.+):s(\d+):a(\d+)$/.exec(key ?? '');
+  return m ? { planId: m[1]!, index: Number(m[2]), attempt: Number(m[3]) } : null;
+}
+
+/** A background result for a step whose tool started work it could not finish in the press (a long job). */
+export interface StepSettlement { ok: boolean; /** It did its part but the effect isn't confirmed yet: unverified, not failed. */ partial?: boolean; evidence: string; outcome?: string }
+
+/** A button that opens a one-step plan as the presser (an alert's "Log a ticket"). Kept by the agent; the card
+ *  carries only its id. `fields` are the input keys the button's form may set; everything else is fixed. */
+export interface PlanOffer { id: string; capability: string; input: Record<string, unknown>; fields: string[]; expiresAt: string }

@@ -100,6 +100,21 @@ describe('teams channel', () => {
     expect(await notices.withdraw('change:1')).toBe(1);
     const unrouted = await t.ch.proactive.toRoute('nothing', { text: 'x' }, { onceKey: 'n1' });
     expect(unrouted).toEqual([]);
+    const sent = t.connector.sent.length;                                        // the chat it was asked in is left out
+    expect(await notices.publish({ id: 'change:2', version: 1, card, to: { route: 'changes', exclude: ['19:changes@thread.v2'] } })).toEqual([]);
+    expect(t.connector.sent.length).toBe(sent);
+  });
+
+  it('a form button opens a one-step plan through the agent, with only the typed values', async () => {
+    const t = teams();
+    const quick: { offer: string; values: Record<string, string> }[] = [];
+    const ch = createTeamsChannel({ connection: 'teams', appIds: [BOT_APP], verifier: createBotFrameworkVerifier({ appIds: [BOT_APP], tenants: [TEST_TENANT], keys: t.issuer.keys }),
+      connector: t.connector, conversations: t.conversations, claims: memoryClaimStore(), posts: memoryStore(), render: { universalActions: true, theme: { productName: 'Helper' } }, routes: () => ({}), telemetry: memoryTelemetry(),
+      agent: { respond: async () => undefined, press: async () => undefined, async quick(_turn, p, emit) { quick.push(p); await emit({ type: 'card', card: { kind: 'plan', plan: plan('done') }, key: 'plan:p1' }); } } });
+    const a = activity({ invoke: 'adaptiveCard/action', value: { action: { verb: 'plan.quick', data: { verb: 'plan.quick', offer: 'offer-1', q_subject: 'Disk full', note: 'not a form value' } } } });
+    expect((await ch.http({ headers: { authorization: `Bearer ${botToken(t.issuer, a)}` }, body: a })).status).toBe(200);
+    expect(quick).toEqual([{ offer: 'offer-1', values: { subject: 'Disk full' } }]);
+    expect(t.connector.sent.at(-1)?.activity.attachments).toBeTruthy();
   });
 });
 

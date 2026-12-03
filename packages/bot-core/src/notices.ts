@@ -19,7 +19,7 @@ export function createNoticeService(o: { proactive: ProactiveSender; store: KeyV
           results.push(r.ok ? { ok: true, ...d } : { ok: false, error: r.error!, conversationId: d.conversationId });
         }
       } else {
-        if (n.to.route) results.push(...await o.proactive.toRoute(n.to.route, { card: n.card }, { onceKey: `${n.id}@${n.version}` }));
+        if (n.to.route) results.push(...await o.proactive.toRoute(n.to.route, { card: n.card }, { onceKey: `${n.id}@${n.version}`, ...(n.to.exclude?.length ? { exclude: n.to.exclude } : {}) }));
         for (const p of n.to.people ?? []) results.push(await o.proactive.toPerson(p, { card: n.card }, { onceKey: `${n.id}@${n.version}` }));
       }
       if (n.to.emails && o.mail && !cur) {

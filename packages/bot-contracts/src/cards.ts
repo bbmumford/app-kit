@@ -1,7 +1,10 @@
 import type { KitError } from './errors.js';
 import type { Plan, StepCard } from './plans.js';
 
-export interface CardAction { title: string; verb: string; data?: Record<string, unknown>; style?: 'positive' | 'destructive'; url?: string }
+/** One input on a button's fold-out form. Its value comes back in the press's data as `q_<id>`. */
+export interface CardInput { id: string; label: string; type: 'text' | 'choice'; value?: string; required?: boolean; maxLength?: number; multiline?: boolean; choices?: { title: string; value: string }[] }
+/** A button. With `form`, the button folds out the inputs and a submit button that sends the verb and data. */
+export interface CardAction { title: string; verb: string; data?: Record<string, unknown>; style?: 'positive' | 'destructive'; url?: string; form?: { inputs: CardInput[]; submit: string } }
 export interface Fact { label: string; value: string }
 /** No brand colours in code: the theme names a product, an icon and one of the host's semantic accents. */
 export interface CardTheme { productName: string; iconUrl?: string; accent?: 'accent' | 'good' | 'attention' | 'warning' }

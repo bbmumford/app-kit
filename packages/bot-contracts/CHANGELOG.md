@@ -1,5 +1,11 @@
 # @bbmumford/bot-contracts
 
+## 0.3.0
+
+- Added: `Notice.to.exclude`, conversations of the route a notice leaves out (the chat a thing was asked in already has its own card).
+- Added: `ToolResult.card`, a read's card for the person (a status table); the model still reads only the output.
+- Added: `CardInput` and `CardAction.form` (a button's fold-out form), `PlanOffer` (a button that opens a one-step plan), `StepSettlement` and `parseLockKey` (a tool that finishes in the background reports to its plan step).
+
 ## 0.2.1
 
 - Released with the kit; no changes in this package.

@@ -36,7 +36,7 @@ export function assistantTools(d: ToolDeps): AgentTool[] {
       if (e.risk === 'read') {
         const r = await d.caps.invoke(e.id, args, { caller: d.caller, idempotencyKey: `read:${e.id}` });
         if (!r.ok && r.refused?.code === 'step_up_required') await d.onStepUp?.(r.refused.claims ?? null, r.refused.reason);
-        return { data: r.ok ? r.output : { error: r.refused?.reason ?? r.error ?? 'it could not be read' } };
+        return { data: r.ok ? r.output : { error: r.refused?.reason ?? r.error ?? 'it could not be read' }, ...(r.ok && r.card ? { card: r.card } : {}) };
       }
       const r = await d.caps.invoke(e.id, args, { caller: d.caller, idempotencyKey: `act:${e.id}:${Date.now()}` });
       await d.onDirect?.(e, args, r.ok);

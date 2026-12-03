@@ -23,7 +23,7 @@
 //             [FAILED …] lines; the persona may only claim what these lines (or a read) show.
 import {
   isPrepared, lockKey, nextIndex, OPEN_STEP, RETRYABLE_STEP, type Autonomy, type Caller, type ConfirmLevel, type Plan, type PlanStep,
-  type Prepared, type Risk, type StepCard, type ToolResult, type VerifyResult
+  type Prepared, type Risk, type StepCard, type StepSettlement, type ToolResult, type VerifyResult
 } from '@bbmumford/bot-contracts';
 
 export const PLAN_LIMITS = { steps: 10, title: 200, error: 500, capabilityShown: 64 } as const;
@@ -286,6 +286,29 @@ export async function cancelPlan(env: EngineEnv, t: Turn, planId: string, manage
   await env.store.save(plan);
   await env.memory(`[CANCELLED plan ${plan.id}: the remaining steps were not run]`);
   return { plan, note: null };
+}
+
+/**
+ * A background result for a step whose tool started work it couldn't finish in the press (it read back as unverified,
+ * "still running"). Only that attempt of that step, and only while it waits: done, unverified (`partial`) or failed
+ * (Retry offered, so the plan opens again). 'busy' = the press is still being recorded: try again on the next tick.
+ */
+export async function settleStep(env: EngineEnv, planId: string, index: number, attempt: number, r: StepSettlement): Promise<Plan | null | 'busy'> {
+  const plan = await env.store.get(planId);
+  const s = plan?.steps[index];
+  if (!plan || !s || s.attempt !== attempt) return null;
+  if (s.state === 'running' && !isStale(env, s)) return 'busy';
+  if (!['unverified', 'running', 'unknown'].includes(s.state)) return null;
+  s.state = r.ok ? 'done' : r.partial ? 'unverified' : 'failed';
+  s.evidence = r.evidence.slice(0, PLAN_LIMITS.error); s.at = stamp(env.now());
+  s.error = s.state === 'failed' ? r.evidence.slice(0, PLAN_LIMITS.error) : null;
+  s.outcome = r.outcome ?? (r.ok ? `${s.card.summary}: finished.` : r.partial ? `${s.card.summary}: not confirmed.` : `${s.card.summary}: didn’t work.`);
+  if (plan.state === 'open' || plan.state === 'done') plan.state = nextIndex(plan) === -1 ? 'done' : 'open';
+  await env.store.save(plan);
+  const tag = s.state === 'done' ? 'DONE' : s.state === 'unverified' ? `UNVERIFIED (${s.evidence})` : 'FAILED';
+  await env.memory(`[${tag} ${s.capability} '${s.card.summary}': ${s.state === 'failed' ? s.error : s.outcome}]`);
+  env.metric('engine.step', { capability: s.capability, state: s.state, settled: true, attempt });
+  return plan;
 }
 
 /** Timer: steps stuck in running (the worker died) become unknown. Returns the plans changed (their cards need updating). */

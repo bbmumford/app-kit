@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Plan } from '@bbmumford/bot-contracts';
-import { assertSize, attachment, renderAdaptive, toText, toWebView, typedOf } from '../src/index.js';
+import { assertSize, attachment, formValues, renderAdaptive, toText, toWebView, typedOf } from '../src/index.js';
 
 const o = { universalActions: true, theme: { productName: 'Helper' } };
 const plan = (over: Partial<Plan> = {}): Plan => ({
@@ -45,6 +45,17 @@ describe('other cards and hosts', () => {
     expect(JSON.stringify(renderAdaptive({ kind: 'stepUp', title: 'Confirm who you are', reason: 'This needs MFA.', openUrl: 'https://app.example.test/chat?plan=p1' }, o))).toContain('Action.OpenUrl');
     expect(attachment({ kind: 'signin', text: 'Sign in', tokenExchangeResource: { id: 'x', uri: 'api://x' } }, o).contentType).toBe('application/vnd.microsoft.card.oauth');
     expect(() => assertSize({ body: 'x'.repeat(30_000) })).toThrow(/over the/);
+  });
+
+  it('a button with a form folds out its inputs and one submit; the press carries only the offer id and what was typed', () => {
+    const card = renderAdaptive({ kind: 'alert', severity: 'major', state: 'firing', key: 'a1', title: 'Disk full', facts: [],
+      actions: [{ title: 'Log a ticket', verb: 'plan.quick', data: { offer: 'offer-1' }, form: { submit: 'Log it', inputs: [{ id: 'subject', label: 'Subject', type: 'text', value: '[Alert] Disk full', required: true },
+        { id: 'priority', label: 'Priority', type: 'choice', choices: [{ title: 'High', value: 'High' }] }] } }] }, o) as { actions: Record<string, unknown>[] };
+    const fold = card.actions.find(a => a.title === 'Log a ticket') as { type: string; card: { body: Record<string, unknown>[]; actions: Record<string, unknown>[] } };
+    expect(fold.type).toBe('Action.ShowCard');
+    expect(fold.card.body.map(b => [b.type, b.id, b.value ?? null])).toEqual([['Input.Text', 'q_subject', '[Alert] Disk full'], ['Input.ChoiceSet', 'q_priority', null]]);
+    expect(fold.card.actions[0]).toMatchObject({ type: 'Action.Execute', title: 'Log it', verb: 'plan.quick', data: { verb: 'plan.quick', offer: 'offer-1' }, style: 'positive' });
+    expect(formValues({ verb: 'plan.quick', offer: 'offer-1', q_subject: 'Disk', q_: 'x', q_n: 5 })).toEqual({ subject: 'Disk' });
   });
 
   it('the web view and text say the same thing', () => {

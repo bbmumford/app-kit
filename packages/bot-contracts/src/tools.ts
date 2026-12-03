@@ -1,6 +1,7 @@
 // Tools and where they come from. Every tool source - an app's MCP server called on behalf of the person, a tool pack
 // run inside the agent, or a local action - looks the same to the engine: list, call (reads, and writes that carry a
 // receipt), prepare (writes: the card and a receipt), and an optional read-back. The owning app decides every call.
+import type { CardModel } from './cards.js';
 import type { PersonRef } from './ids.js';
 import type { JsonSchema } from './errors.js';
 import type { StepCard } from './plans.js';
@@ -71,6 +72,8 @@ export interface ToolResult {
   refused?: { code: RefusalCode; reason: string; retryAfterSec?: number; claims?: string };
   /** The call needs a confirmation first: show the card, then call again with the receipt. */
   confirm?: Prepared;
+  /** A read's card for the person (a status table, a trace); the model reads `output`, not the card. */
+  card?: CardModel;
 }
 
 export interface VerifyResult { ok: boolean; evidence: string }

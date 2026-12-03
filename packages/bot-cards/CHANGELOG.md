@@ -1,5 +1,9 @@
 # @bbmumford/bot-cards
 
+## 0.3.0
+
+- Added: a button with a `form` folds out its inputs (text or a choice, `q_<id>`) and one submit button that sends the verb and data; `formValues` reads the typed values back from a press.
+
 ## 0.2.1
 
 - Released with the kit; no changes in this package.

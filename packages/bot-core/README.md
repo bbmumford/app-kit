@@ -16,7 +16,8 @@ The channels. Each turns its event into the same neutral turn for the engine.
 - **E-mail** (`createMailChannel`): answers by mail. A sender's address is not proof, so a proposed change comes back only as a link to confirm in an authenticated channel.
 - **MCP** (`createMcpServeChannel`): the agent as `ask_<agent>` and `run_plan_step`, the latter behind the confirmation protocol.
 - **Schedules** (`createScheduler`): once per slot across every instance.
-- **Notices** (`createNoticeService`): one card per id and version, edited or withdrawn in place.
+- **Notices** (`createNoticeService`): one card per id and version, edited or withdrawn in place; a notice can leave out route conversations (`to.exclude`), such as the chat the thing was asked in.
+- **Card buttons that open a plan:** the Teams and web channels pass a `plan.quick` press (the offer id and the form's typed values only) to the agent.
 
 The Teams messaging endpoint must not sit behind a Static Web App proxy.
 

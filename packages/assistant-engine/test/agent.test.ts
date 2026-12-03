@@ -21,7 +21,10 @@ function deskSource() {
       key: 'desk', kind: 'tool-pack', receipts,
       tools: [
         { spec: { name: 'get_ticket', title: 'Get a ticket', description: 'One ticket by number.', risk: 'read', confirm: 'none', input: { type: 'object', required: ['id'], properties: { id: { type: 'string' } } } },
-          async run(i: { id: string }, x) { readers.push(x.caller.person?.email); return { id: i.id, ...tickets.get(i.id) }; } },
+          async run(i: { id: string }, x) {
+            readers.push(x.caller.person?.email);
+            return i.id === '7' ? outcome({ id: i.id }, { card: { kind: 'facts', title: 'Ticket 7', facts: [] } }) : { id: i.id, ...tickets.get(i.id) };
+          } },
         { spec: { name: 'close_ticket', title: 'Close a ticket', description: 'Close it.', risk: 'external-write', confirm: 'confirm', input: { type: 'object', required: ['id'], properties: { id: { type: 'string' } } } },
           async describe(i: { id: string }) { return { summary: `Close ticket ${i.id} (${tickets.get(i.id)?.subject})` }; },
           async precheck(i: { id: string }) { return tickets.has(i.id) ? null : `There's no ticket ${i.id}.`; },
@@ -67,7 +70,7 @@ function setup(model: ModelPort, b = bundle()) {
   const telemetry = memoryTelemetry();
   const audit = memoryAudit();
   const sources = new Map([['desk', desk.source], ['memory', memoryToolSource({ agent: 'helper', memory, receipts })]]);
-  const agent = createAgent({ definitions: { current: () => ({ bundle: b, source: 'image', loadedAt: '' }) }, sources, model, plans, memory, claims: memoryClaimStore(), telemetry, audit,
+  const agent = createAgent({ definitions: { current: () => ({ bundle: b, source: 'image', loadedAt: '' }) }, sources, model, plans, memory, claims: memoryClaimStore(), telemetry, audit, offers: memoryStore(),
     who: { resolve: async t => ({ roles: t.from?.oid === 'tech' ? ['technician'] : [], groups: [], email: `${t.from?.oid}@Example.test` }) } });
   return { agent, desk, memory, plans, telemetry, audit };
 }
@@ -133,6 +136,55 @@ describe('agent', () => {
     const again = collect();
     await s.agent.press(turnOf(''), { verb: 'plan.run', planId: card.plan.id, index: 0 }, again.emit);
     expect(s.audit.entries).toHaveLength(1);
+  });
+
+  it('a read may show the person a card; the model gets the data', async () => {
+    const model = scripted([call('get_ticket', { id: '7' }), reply('Ticket 7 is on the card.')]);
+    const s = setup(model);
+    const c = collect();
+    await s.agent.respond(turnOf('show ticket 7'), c.emit);
+    expect(cards(c.out)).toEqual([{ kind: 'facts', title: 'Ticket 7', facts: [] }]);
+    expect(JSON.stringify(model.asked.at(-1))).toContain('{\\"id\\":\\"7\\"}');
+  });
+
+  it('a card button opens a one-step plan as the presser: a confirm-level step runs at once, a typed one waits on its card', async () => {
+    const s = setup(scripted([]), bundle({ toolSources: [{ connection: 'desk', allow: ['*'] }, { connection: 'memory', allow: ['*'] }] }));
+    const btn = await s.agent.offer({ capability: 'desk/close_ticket', input: { id: '1' }, title: 'Close it' });
+    expect(btn).toMatchObject({ title: 'Close it', verb: 'plan.quick', data: { offer: expect.any(String) }, form: { inputs: [], submit: 'Confirm' } });
+    const outsider = collect();
+    await s.agent.quick(turnOf('', 'other'), { offer: String(btn.data!.offer), values: {} }, outsider.emit);
+    expect(outsider.out[0]).toMatchObject({ type: 'text', text: expect.stringMatching(/isn't available/) });
+    expect(s.desk.tickets.get('1')!.status).toBe('Open');
+    const c = collect();
+    await s.agent.quick(turnOf(''), { offer: String(btn.data!.offer), values: { id: '2' } }, c.emit);          // not a form field: ignored
+    expect(s.desk.tickets.get('1')!.status).toBe('Closed');
+    const shown = cards(c.out) as Extract<CardModel, { kind: 'plan' }>[];
+    expect(shown[0]!.busy).toBe(0);
+    expect(shown.at(-1)!.plan.steps[0]).toMatchObject({ state: 'done', by: 'Tess', input: { id: '1' } });
+    expect(s.audit.entries.at(-1)).toMatchObject({ who: 'user:tech', op: 'desk/close_ticket', decision: 'done' });
+
+    const del = await s.agent.offer({ capability: 'desk/delete_ticket', input: { id: '1' }, title: 'Delete it', form: { inputs: [{ id: 'id', label: 'Ticket', type: 'text' }] } });
+    expect(del.form!.inputs[0]).toMatchObject({ id: 'id', value: '1' });
+    const d = collect();
+    await s.agent.quick(turnOf(''), { offer: String(del.data!.offer), values: { id: '1' } }, d.emit);
+    expect((cards(d.out)[0] as Extract<CardModel, { kind: 'plan' }>).plan.steps[0]).toMatchObject({ state: 'proposed', confirm: 'typed' });
+    const gone = collect();
+    await s.agent.quick(turnOf(''), { offer: 'offer-nope', values: {} }, gone.emit);
+    expect(gone.out[0]).toMatchObject({ type: 'text', text: expect.stringMatching(/expired/) });
+  });
+
+  it('settles a step that read back as still running: only that attempt, failed reopens the plan for Retry', async () => {
+    const s = setup(scripted([call('propose', { steps: [{ capability: 'desk/close_ticket', input: { id: '1' } }] })]));
+    s.desk.breakClose();                                                         // read back: not confirmed (a job still running)
+    const c = collect();
+    await s.agent.respond(turnOf('close ticket 1'), c.emit);
+    const plan = (cards(c.out)[0] as Extract<CardModel, { kind: 'plan' }>).plan;
+    await s.agent.press(turnOf(''), { verb: 'plan.run', planId: plan.id, index: 0 }, collect().emit);
+    expect(await s.agent.settle(plan.id, 0, 2, { ok: true, evidence: 'x' })).toBeNull();
+    const failed = await s.agent.settle(plan.id, 0, 1, { ok: false, evidence: 'the job ended Failed' });
+    expect(failed).toMatchObject({ state: 'open', steps: [{ state: 'failed', error: 'the job ended Failed' }] });
+    expect(s.audit.entries.at(-1)).toMatchObject({ who: 'user:tech', op: 'desk/close_ticket', decision: 'failed' });
+    expect(await s.agent.settle(plan.id, 0, 1, { ok: true, evidence: 'x' })).toBeNull();              // no longer waiting
   });
 
   it('shows an unverified write as unverified', async () => {

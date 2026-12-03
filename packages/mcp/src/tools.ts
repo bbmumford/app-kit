@@ -3,7 +3,7 @@
 // and run only with that receipt, as that person, for exactly that input. Inputs are validated against the tool's
 // schema before anything runs. The same source is served over MCP by `serveToolSources` and used by the engine.
 import {
-  confirmFor, riskOf, type Caller, type CallOptions, type Prepared, type StepCard, type ToolResult, type ToolSource, type ToolSpec, type VerifyResult
+  confirmFor, riskOf, type Caller, type CallOptions, type CardModel, type Prepared, type StepCard, type ToolResult, type ToolSource, type ToolSpec, type VerifyResult
 } from '@bbmumford/bot-contracts';
 import { isHttpError, validate } from '@bbmumford/core';
 import type { ReceiptService } from './receipts.js';
@@ -20,9 +20,9 @@ export class ToolFailure extends Error {
 }
 
 export interface RunContext { caller: Caller; idempotencyKey?: string; signal?: AbortSignal }
-export type RunOutcome<O> = O | { output: O; acted?: boolean; handle?: string; __outcome: true };
-/** Mark a run's result with whether anything changed (false: it was already so). */
-export const outcome = <O>(output: O, o: { acted?: boolean; handle?: string } = {}): RunOutcome<O> => ({ output, ...o, __outcome: true });
+export type RunOutcome<O> = O | { output: O; acted?: boolean; handle?: string; card?: CardModel; __outcome: true };
+/** Mark a run's result with whether anything changed (false: it was already so), or give a read a card for the person. */
+export const outcome = <O>(output: O, o: { acted?: boolean; handle?: string; card?: CardModel } = {}): RunOutcome<O> => ({ output, ...o, __outcome: true });
 
 export interface LocalTool<I extends Record<string, unknown> = Record<string, unknown>, O = unknown> {
   spec: ToolSpec;
@@ -128,8 +128,8 @@ export function createToolSource(o: ToolSourceOptions): ToolSource & { tools: To
         }
         const out = await r.t.run(r.value, { caller: c.caller, ...(c.idempotencyKey ? { idempotencyKey: c.idempotencyKey } : {}), ...(c.signal ? { signal: c.signal } : {}) });
         if (out && typeof out === 'object' && (out as { __outcome?: true }).__outcome) {
-          const x = out as { output: unknown; acted?: boolean; handle?: string };
-          return { ok: true, output: x.output, ...(x.acted !== undefined ? { acted: x.acted } : {}), ...(x.handle ? { handle: x.handle } : {}) };
+          const x = out as { output: unknown; acted?: boolean; handle?: string; card?: CardModel };
+          return { ok: true, output: x.output, ...(x.acted !== undefined ? { acted: x.acted } : {}), ...(x.handle ? { handle: x.handle } : {}), ...(x.card ? { card: x.card } : {}) };
         }
         return { ok: true, output: out, ...(r.spec.risk !== 'read' ? { acted: true } : {}) };
       } catch (e) { return safeError(e); }

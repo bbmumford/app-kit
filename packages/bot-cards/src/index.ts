@@ -1,14 +1,14 @@
 /**
  * @bbmumford/bot-cards - one CardModel, drawn for each host: Adaptive Card 1.5 (Teams, Outlook), a web view model (the
- * chat component), and plain text (e-mail, MCP). Card data carries ids only (plan, step, alert key), never inputs or
- * secrets; every press goes back through the engine. No brand colours: the host's semantic colours only. The plan card
+ * chat component), and plain text (e-mail, MCP). Card data carries ids only (plan, step, alert key, offer), never inputs
+ * or secrets (a button's form sends only what the person typed in it); every press goes back through the engine. No brand colours: the host's semantic colours only. The plan card
  * is the hub assistant's, with the read-back states added.
  */
-import { nextIndex, type CardAction, type CardModel, type CardTheme, type Fact, type Plan, type PlanStep, type StepState } from '@bbmumford/bot-contracts';
+import { nextIndex, type CardAction, type CardInput, type CardModel, type CardTheme, type Fact, type Plan, type PlanStep, type StepState } from '@bbmumford/bot-contracts';
 
 export type AdaptiveCard = Record<string, unknown>;
 export const CARD_VERSION = '1.5';
-export const CARD_LIMITS = { userIds: 60, typed: 200, maxBytes: 28_000, factValue: 500, rows: 50 } as const;
+export const CARD_LIMITS = { userIds: 60, typed: 200, maxBytes: 28_000, factValue: 500, rows: 50, formText: 6000 } as const;
 
 export interface RenderOptions {
   /** Action.Execute (Universal Actions) when true, else Action.Submit with the same { verb, data }. */
@@ -23,8 +23,19 @@ const ICON: Record<StepState, string> = { proposed: '⏳', running: '🔄', done
 const tb = (text: string, o: Record<string, unknown> = {}) => ({ type: 'TextBlock', text, wrap: true, ...o });
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
+function input(i: CardInput): Record<string, unknown> {
+  const base = { id: `q_${i.id}`, label: i.label, ...(i.required ? { isRequired: true, errorMessage: `${i.label} is needed.` } : {}), ...(i.value !== undefined ? { value: i.value } : {}) };
+  return i.type === 'choice'
+    ? { type: 'Input.ChoiceSet', ...base, style: 'compact', choices: (i.choices ?? []).slice(0, 50).map(c => ({ title: c.title, value: c.value })) }
+    : { type: 'Input.Text', ...base, ...(i.multiline ? { isMultiline: true } : {}), maxLength: Math.min(i.maxLength ?? CARD_LIMITS.formText, CARD_LIMITS.formText) };
+}
+
 function action(a: CardAction, universal: boolean): Record<string, unknown> {
   if (a.url) return { type: 'Action.OpenUrl', title: a.title, url: a.url };
+  if (a.form) {
+    const submit = action({ title: a.form.submit, verb: a.verb, ...(a.data ? { data: a.data } : {}), ...(a.style ? { style: a.style } : { style: 'positive' }) }, universal);
+    return { type: 'Action.ShowCard', title: a.title, card: { type: 'AdaptiveCard', version: '1.5', body: a.form.inputs.slice(0, 8).map(input), actions: [submit] } };
+  }
   const data = { verb: a.verb, ...(a.data ?? {}) };
   return universal
     ? { type: 'Action.Execute', title: a.title, verb: a.verb, data, ...(a.style ? { style: a.style } : {}) }
@@ -101,7 +112,11 @@ function planCard(m: Extract<CardModel, { kind: 'plan' }>, o: RenderOptions): Ad
   return shell(body, acts, o, { verb: 'plan.refresh', data: { plan: plan.id } });
 }
 
-/** The press's typed words for one step (inputs are never edited on the card). */
+/** A button form's values (`q_<id>` in the press's data), by input id. */
+export const formValues = (data: Record<string, unknown>): Record<string, string> =>
+  Object.fromEntries(Object.entries(data).filter(([k, v]) => k.startsWith('q_') && k.length > 2 && typeof v === 'string').map(([k, v]) => [k.slice(2), String(v).slice(0, CARD_LIMITS.formText)]));
+
+/** The press's typed words for one step (inputs are never edited on a plan card). */
 export const typedOf = (data: Record<string, unknown>, index: number): string | null =>
   typeof data[`s${index}_typed`] === 'string' ? String(data[`s${index}_typed`]).slice(0, CARD_LIMITS.typed) : null;
 
