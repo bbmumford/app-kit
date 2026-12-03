@@ -26,6 +26,7 @@
     "@bbmumford/core": "0.0.0",
     "@bbmumford/bot-cards": "0.0.0",
     "@bbmumford/bot-core": "0.0.0",
-    "@bbmumford/assistant-engine": "0.0.0"
+    "@bbmumford/assistant-engine": "0.0.0",
+    "@bbmumford/mcp": "0.0.0"
   }
 }

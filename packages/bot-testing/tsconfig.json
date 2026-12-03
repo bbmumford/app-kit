@@ -23,6 +23,9 @@
     },
     {
       "path": "../assistant-engine"
+    },
+    {
+      "path": "../mcp"
     }
   ]
 }
