@@ -1,7 +1,7 @@
 {
   "name": "@bbmumford/bot-contracts",
-  "version": "0.1.0",
-  "description": "Zero-dependency types shared by the bot packages: branded ids, person and conversation refs, inbound events, turn context, errors, cards, plans, grants, policy and the cross-package ports.",
+  "version": "0.2.0",
+  "description": "Zero-dependency types shared by the agent packages: ids, the channel-neutral turn, risk classes and confirmation, tools and tool sources, plans, cards, policy, agent and skill definitions, and the ports between channels and the engine.",
   "license": "MIT",
   "type": "module",
   "sideEffects": false,

@@ -1,5 +1,9 @@
 # @bbmumford/tool-packs
 
+## 0.2.0
+
+- Released with the kit; no changes in this package.
+
 ## 0.1.0
 
 - First release: Azure Monitor alert state, Automation runbooks, named Log Analytics and Resource Graph queries, Microsoft Graph reads, `missingRights`.

@@ -55,7 +55,7 @@ export function assistantTools(d: ToolDeps): AgentTool[] {
     async run(args) {
       const r = await d.propose((args.steps as StepCall[]) || []);
       if (r.stepUp) await d.onStepUp?.(r.stepUp.claims, r.stepUp.reason);
-      if (r.error || !r.plan) return { data: { error: r.error } };
+      if (r.error || !r.plan) return { data: { error: r.error }, terminal: false };          // nothing shown: the model explains
       await d.onPlan?.(r.plan, r.superseded ?? []);
       return { data: r.data, reply: `Here’s the card: ${r.plan.steps.length === 1 ? 'nothing happens until you press its button' : 'each step runs only when you press its button'}.` };
     }

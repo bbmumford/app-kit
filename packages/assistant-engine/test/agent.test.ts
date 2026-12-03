@@ -23,6 +23,7 @@ function deskSource() {
           async run(i: { id: string }) { return { id: i.id, ...tickets.get(i.id) }; } },
         { spec: { name: 'close_ticket', title: 'Close a ticket', description: 'Close it.', risk: 'external-write', confirm: 'confirm', input: { type: 'object', required: ['id'], properties: { id: { type: 'string' } } } },
           async describe(i: { id: string }) { return { summary: `Close ticket ${i.id} (${tickets.get(i.id)?.subject})` }; },
+          async precheck(i: { id: string }) { return tickets.has(i.id) ? null : `There's no ticket ${i.id}.`; },
           async run(i: { id: string }) { if (closeWorks) tickets.get(i.id)!.status = 'Closed'; return outcome({ ok: true }, { acted: true }); },
           async verify(i: { id: string }) { const s = tickets.get(i.id)!.status; return { ok: s === 'Closed', evidence: `status is ${s}` }; },
           target: (i: { id: string }) => `ticket:${i.id}` },
@@ -142,6 +143,16 @@ describe('agent', () => {
     await s.agent.press(turnOf(''), { verb: 'plan.run', planId: plan.id, index: 0 }, p.emit);
     expect((cards(p.out)[0] as Extract<CardModel, { kind: 'plan' }>).plan.steps[0]).toMatchObject({ state: 'unverified', evidence: 'status is Open' });
     expect(s.audit.entries.at(-1)?.decision).toBe('unverified');
+  });
+
+  it('a refused propose shows no card and hands the reason back to the model, which answers', async () => {
+    const model = scripted([call('propose', { steps: [{ capability: 'desk/close_ticket', input: { id: '404' } }] }), reply('There is no ticket 404.')]);
+    const s = setup(model);
+    const c = collect();
+    const r = await s.agent.respond(turnOf('close ticket 404'), c.emit);
+    expect(cards(c.out)).toEqual([]);
+    expect(r?.reply).toBe('There is no ticket 404.');
+    expect(JSON.stringify(model.asked[1])).toContain("There's no ticket 404.");
   });
 
   it('refuses people outside the audience, a PIN typed into chat (not stored), and unknown or switched-off tools', async () => {

@@ -11,6 +11,7 @@ import { kitError } from '@bbmumford/bot-contracts';
 import { attachment, typedOf, type RenderOptions } from '@bbmumford/bot-cards';
 import { newId, type ClaimStore, type KeyValueStore, type Telemetry } from '@bbmumford/core';
 import type { InboundAuthenticator } from './teams-auth.js';
+import type { TeamsSso } from './teams-sso.js';
 import { connectorError, normalise, type Activity, type ConnectorClient, type TeamsConversation, type TeamsConversationStore } from './teams-connector.js';
 
 export type Emit = (o: TurnOutput) => Promise<void>;
@@ -42,8 +43,10 @@ export interface TeamsChannelOptions {
   actions?: ActionHandler;
   render: RenderOptions;
   welcome?: () => string | null;
-  /** The person's token for the agent's registration (Teams SSO through the token service), for on-behalf-of. */
+  /** The person's token for the agent's registration, for on-behalf-of. Default with `sso`: the token service's. */
   assertion?: (conversation: TeamsConversation, person: PersonRef) => (() => Promise<string | null>) | undefined;
+  /** Teams single sign-on: the `signin/tokenExchange` and `signin/verifyState` invokes, and the sign-in card. */
+  sso?: TeamsSso;
   /** Where "Open to confirm" goes (the web chat). */
   stepUpUrl?: (reason: string) => string;
   /** Notice routes: route → conversation ids, or ['*'] for every shared conversation on purpose. */
@@ -71,6 +74,10 @@ export function createTeamsChannel(o: TeamsChannelOptions): TeamsChannel {
   const now = o.now ?? Date.now;
   const shared = o.isShared ?? (c => c.teamsKind !== 'personal');
   const requireMention = o.groupChats?.requireMention ?? true;
+  const sso = o.sso;
+  const ssoToken = async (p: PersonRef): Promise<string | null> =>
+    (sso && p.channelUserId ? (await sso.tokens.getToken(String(p.channelUserId), 'msteams').catch(() => null))?.token ?? null : null);
+  const assertionFor = o.assertion ?? (sso ? (_c: TeamsConversation, p: PersonRef) => () => ssoToken(p) : undefined);
 
   function activityOf(m: OutboundMessage): Record<string, unknown> {
     const cites = m.citations?.length ? `\n\nSources: ${m.citations.map(c => (c.url ? `[${c.label}](${c.url})` : c.label)).join(' · ')}` : '';
@@ -138,7 +145,7 @@ export function createTeamsChannel(o: TeamsChannelOptions): TeamsChannel {
     const c = n.conversation;
     const channel: ChannelRef = { kind: 'teams', connection: o.connection, conversationId: c.conversationId as ConversationId,
       conversationKind: c.teamsKind === 'personal' ? 'personal' : c.teamsKind === 'channel' ? 'channel' : 'group', shared: shared(c) };
-    const assertion = n.person && o.assertion ? o.assertion(c, n.person) : undefined;
+    const assertion = n.person && assertionFor ? assertionFor(c, n.person) : undefined;
     return { correlationId: job.correlationId, turnId: String(job.activity.id ?? newId('turn')), channel, host: HOST, from: n.person,
       ...(assertion ? { assertion } : {}), ...(n.timezone ? { timezone: n.timezone } : {}), ...(n.locale ? { locale: n.locale } : {}), event: n.event, receivedAt: job.receivedAt };
   }
@@ -191,6 +198,10 @@ export function createTeamsChannel(o: TeamsChannelOptions): TeamsChannel {
     if (ev.type === 'message') {
       if (turn.channel.shared && requireMention && !ev.mentionedAgent) return;
       if (!ev.text && !ev.attachments.length) return;
+      if (sso && (sso.prompt ?? 'personal') === 'personal' && !turn.channel.shared && n.person && !(await ssoToken(n.person))
+        && (await o.claims.claim(`signin:${c.conversationId}`, 3600))) {
+        await deliver(c, { card: { kind: 'signin', text: sso.text ?? 'Sign in once so I can work in other apps as you.', connection: sso.connectionName, tokenExchangeResource: sso.resource } });
+      }
       await o.agent.respond(turn, emit);
       return;
     }
@@ -202,6 +213,24 @@ export function createTeamsChannel(o: TeamsChannelOptions): TeamsChannel {
       }
       if (!(o.actions && (await o.actions(turn, emit))) && turn.from) await toPerson(turn.from, { text: "That button isn't something I can do." });
     }
+  }
+
+  /** Teams' sign-in invokes, answered inline: the answer's status tells Teams whether to fall back to a sign-in prompt. */
+  async function signin(a: Activity): Promise<{ status: number; body?: unknown }> {
+    const userId = String(a.from?.id ?? '');
+    const channelId = String(a.channelId ?? 'msteams');
+    const v = (a.value ?? {}) as { id?: string; token?: string; state?: string };
+    if (a.name === 'signin/verifyState') {
+      const t = v.state && userId ? await sso!.tokens.getToken(userId, channelId, v.state).catch(() => null) : null;
+      o.telemetry.event('channel.activity', { channel: 'teams', type: 'invoke', name: 'signin/verifyState', outcome: t ? 'accepted' : 'refused' });
+      return { status: 200, body: {} };
+    }
+    if (v.id && !(await o.claims.claim(`tokenexchange:${v.id}`, 600))) return { status: 200, body: {} };   // another client's copy
+    const t = v.token && userId ? await sso!.tokens.exchange(userId, channelId, v.token).catch(() => null) : null;
+    o.telemetry.event('channel.activity', { channel: 'teams', type: 'invoke', name: 'signin/tokenExchange', outcome: t ? 'accepted' : 'refused' });
+    if (t) return { status: 200, body: {} };
+    if (v.id) await o.claims.release(`tokenexchange:${v.id}`);
+    return { status: 412, body: { id: v.id ?? '', connectionName: sso!.connectionName, failureDetail: 'The sign-in token could not be exchanged.' } };
   }
 
   return {
@@ -225,6 +254,7 @@ export function createTeamsChannel(o: TeamsChannelOptions): TeamsChannel {
         o.telemetry.event('channel.activity', { channel: 'teams', type: a.type, outcome: 'duplicate', ms: now() - t0 });
         return a.type === 'invoke' ? { status: 200, body: { statusCode: 200, type: 'application/vnd.microsoft.activity.message', value: 'Already on it.' } } : { status: 200 };
       }
+      if (a.type === 'invoke' && sso && (a.name === 'signin/tokenExchange' || a.name === 'signin/verifyState')) return signin(a);
       if (n.event.type === 'uninstalled') await o.conversations.markRemoved(convId, 'uninstalled');
       else if (convId && n.conversation.serviceUrl) await o.conversations.upsert({ ...n.conversation, ...(n.event.type === 'installed' ? { installedAt: new Date(now()).toISOString() } : {}) });
       o.telemetry.event('channel.activity', { channel: 'teams', type: a.type, kind: n.conversation.teamsKind, outcome: n.event.type === 'ignored' ? 'ignored' : 'accepted', correlationId, ms: now() - t0 });

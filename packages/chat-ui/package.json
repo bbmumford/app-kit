@@ -1,6 +1,6 @@
 {
   "name": "@bbmumford/chat-ui",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "One chat web component for every host: streamed replies, cards, confirmation and step-up, theme tokens only.",
   "license": "MIT",
   "type": "module",

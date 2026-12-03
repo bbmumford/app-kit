@@ -1,5 +1,9 @@
 # @bbmumford/core
 
+## 0.2.0
+
+- Added: `keyVaultSecrets` (secrets by name as the app's own identity), and wall-clock times in a named time zone (`toLocalStamp`, `fromLocalStamp`, `formatLocalWindow`), daylight saving included.
+
 ## 0.1.0
 
 - Implemented: managed identity and federated-credential tokens, on-behalf-of, the delegated-token check, HTTP with an allow-list, JWT and ES256, canonical JSON, the JSON Schema validator, safe regex, redaction, the untrusted-content fence, key-value and claim stores (memory, Azure Table storage), telemetry and audit.

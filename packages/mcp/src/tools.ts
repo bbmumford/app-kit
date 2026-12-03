@@ -37,6 +37,9 @@ export interface LocalTool<I extends Record<string, unknown> = Record<string, un
   run(input: I, ctx: RunContext): Promise<RunOutcome<O>>;
   /** Read back after a write. */
   verify?(input: I, output: O, caller: Caller): Promise<VerifyResult>;
+  /** After a write that read back as done (or had no read-back): what follows from it, such as a notice to a team.
+   *  It never changes the step's result; a failure is reported to the source's `onEffectError` and the step stays done. */
+  effects?(input: I, output: O, caller: Caller): Promise<void>;
   target?(input: I): string | null;
 }
 
@@ -62,6 +65,8 @@ export interface ToolSourceOptions {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   tools: LocalTool<any, any>[];
   receipts: ReceiptService;
+  /** A tool's effects failed (the write itself stands). */
+  onEffectError?(tool: string, error: unknown): void;
 }
 
 export function createToolSource(o: ToolSourceOptions): ToolSource & { tools: ToolSpec[] } {
@@ -131,10 +136,18 @@ export function createToolSource(o: ToolSourceOptions): ToolSource & { tools: To
     },
     async verify(name, input, output, c) {
       const t = byName.get(name);
-      if (!t?.verify) return null;
-      const v = validate(t.spec.input, input ?? {}, { coerce: true, applyDefaults: true });
-      try { return await t.verify(v.value as Record<string, unknown>, output, c.caller); }
+      if (!t) return null;
+      const value = validate(t.spec.input, input ?? {}, { coerce: true, applyDefaults: true }).value as Record<string, unknown>;
+      const effects = async () => {
+        if (!t.effects) return;
+        try { await t.effects(value, output, c.caller); } catch (e) { o.onEffectError?.(name, e); }
+      };
+      if (!t.verify) { await effects(); return null; }
+      let r: VerifyResult;
+      try { r = await t.verify(value, output, c.caller); }
       catch (e) { return { ok: false, evidence: `The read-back failed: ${safeError(e).error ?? 'unknown error'}` }; }
+      if (r.ok) await effects();
+      return r;
     },
     target(name, input) { return byName.get(name)?.target?.(input) ?? null; }
   };

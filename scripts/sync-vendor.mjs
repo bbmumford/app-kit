@@ -4,12 +4,13 @@
 //   node scripts/sync-vendor.mjs --consumer <app repo> --packages bot-contracts,core[,...] [--apply]
 //   node scripts/sync-vendor.mjs --consumer <app repo> --check
 //
-// For each chosen package, the built output (packages/<pkg>/dist + package.json + LICENSE) is copied into
-// <consumer>/vendor/@bbmumford/<pkg>/. Each vendored package.json points its @bbmumford dependencies at the sibling
-// vendored folders (file:../<pkg>), so npm never looks for them in a registry. <consumer>/vendor/@bbmumford/manifest.json
-// records each file's sha256 and the package version; --check (the app's own check runs it) fails when a vendored file
-// no longer matches the manifest. The app depends on "file:vendor/@bbmumford/<pkg>" and bumps the version on every sync
-// (npm doesn't refresh a file: dependency whose version is unchanged).
+// For each chosen package, the built output (packages/<pkg>/dist, without source maps or the comments that point at
+// them, + package.json + LICENSE) is copied into <consumer>/vendor/@bbmumford/<pkg>/. Each vendored package.json points
+// its @bbmumford dependencies at the sibling vendored folders (file:../<pkg>), so npm never looks for them in a registry.
+// <consumer>/vendor/@bbmumford/manifest.json records each file's sha256 and the package version; --check (the app's own
+// check runs it) fails when a vendored file no longer matches the manifest. The app depends on
+// "file:vendor/@bbmumford/<pkg>" and bumps the version on every sync (npm doesn't refresh a file: dependency whose
+// version is unchanged).
 //
 // Dry run is the default: it lists what would be copied, with hashes.
 import { createHash } from 'node:crypto';
@@ -54,11 +55,16 @@ for (const pkg of chosen) {
   if (!existsSync(dist)) { console.error(`${pkg}: not built (npm run build first)`); missing++; continue; }
   const out = join(vendorRoot, pkg);
   console.log(`@bbmumford/${pkg}@${pj.version} -> ${out}`);
-  const sources = [...files(dist)].filter(f => !f.endsWith('.tsbuildinfo'));
+  const sources = [...files(dist)].filter(f => !f.endsWith('.tsbuildinfo') && !f.endsWith('.map'));   // maps point at sources a consumer doesn't have
   if (!apply) { for (const f of sources) console.log(`  ${sha(f).slice(0, 16)}  ${relative(root, f)}`); continue; }
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
-  for (const f of sources) { const to = join(out, 'dist', relative(dist, f)); mkdirSync(dirname(to), { recursive: true }); cpSync(f, to); }
+  for (const f of sources) {
+    const to = join(out, 'dist', relative(dist, f));
+    mkdirSync(dirname(to), { recursive: true });
+    if (/\.(js|d\.ts)$/.test(f)) writeFileSync(to, readFileSync(f, 'utf8').replace(/\n\/\/# sourceMappingURL=\S+\s*$/, '\n'));   // no map shipped
+    else cpSync(f, to);
+  }
   cpSync(join(root, 'LICENSE'), join(out, 'LICENSE'));
   const deps = Object.fromEntries(Object.entries(pj.dependencies ?? {}).map(([n, v]) => [n, n.startsWith('@bbmumford/') ? `file:../${n.slice('@bbmumford/'.length)}` : v]));
   writeFileSync(join(out, 'package.json'), `${JSON.stringify({ ...pj, dependencies: deps, scripts: undefined }, null, 2)}\n`);

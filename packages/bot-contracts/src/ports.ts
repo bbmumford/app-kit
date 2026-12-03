@@ -25,9 +25,13 @@ export interface ProactiveSender {
   remove(d: Delivery): Promise<{ ok: boolean; error?: KitError }>;
 }
 
-/** E-mail out (BCC batching is the adapter's job). */
+/** An image the HTML shows by `cid:<id>` (a logo), sent with the message. */
+export interface InlineImage { id: string; name: string; contentType: string; base64: string }
+/** One e-mail message. Recipients' names are optional; nobody sees a BCC list. */
+export interface MailMessage { to: string[]; bcc?: string[]; subject: string; html: string; text: string; replyTo?: string; inline?: InlineImage[] }
+/** E-mail out. One call is one message (callers split large BCC lists to the provider's limit). */
 export interface MailPort {
-  send(m: { to: string[]; bcc?: string[]; subject: string; html: string; text: string; replyTo?: string }): Promise<{ id: string } | KitError>;
+  send(m: MailMessage): Promise<{ id: string } | KitError>;
 }
 
 export interface Notice {

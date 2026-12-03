@@ -2,7 +2,8 @@
 //
 //   the persona + memory + the tools this person may use → the in-tenant model with tool calling (parallel calls
 //   allowed) → each call validated against its schema → run → the result back to the model, fenced as untrusted.
-//   * `propose` is terminal: its card is posted at once and the turn ends (no claims of success).
+//   * `propose` is terminal: its card is posted at once and the turn ends (no claims of success). A refused propose
+//     is not: the model reads the reason and answers the person (no card was shown).
 //   * Cards produced by tools are posted the moment the tool produces them.
 //   * At most `maxRounds` model rounds and `maxToolCallsPerRound` calls a round; every call is a metric with argument
 //     NAMES only.
@@ -11,7 +12,11 @@ import type { Citation, JsonSchema, TurnOutput, CardModel } from '@bbmumford/bot
 import { fenceToolResult, validate } from '@bbmumford/core';
 import type { ChatMessage, ContentPart, ModelPort } from './model.js';
 
-export interface AgentToolResult { data: unknown; card?: CardModel | null; memory?: string | null; reply?: string | null; citations?: Citation[] }
+export interface AgentToolResult {
+  data: unknown; card?: CardModel | null; memory?: string | null; reply?: string | null; citations?: Citation[];
+  /** False: this run doesn't end the turn after all (a terminal tool that was refused). */
+  terminal?: boolean;
+}
 
 export interface AgentTool {
   name: string;
@@ -101,7 +106,7 @@ export async function runTurn(d: TurnDeps, userText: string, images: { dataUrl: 
             if (r.card) { await d.emit({ type: 'card', card: r.card }); cards++; }
             if (r.memory) await d.memory('assistant', r.memory);
             if (r.citations?.length) citations.push(...r.citations);
-            if (t.terminal) { terminal = true; terminalReply = r.reply ?? terminalReply; }
+            if (t.terminal && r.terminal !== false) { terminal = true; terminalReply = r.reply ?? terminalReply; }
           } catch (e) { result = { error: (e as Error).message.slice(0, TURN_LIMITS.error) }; trusted = true; }
         }
       }
