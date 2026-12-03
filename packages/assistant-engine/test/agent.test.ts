@@ -1,0 +1,257 @@
+import { generateKeyPairSync } from 'node:crypto';
+import { describe, expect, it } from 'vitest';
+import type { AgentBundle, Caller, CardModel, ConversationId, EntraObjectId, TenantId, TurnContext, TurnOutput } from '@bbmumford/bot-contracts';
+import { canonicalJson, HttpError, memoryAudit, memoryClaimStore, memoryStore, memoryTelemetry, signEs256, type Jwk } from '@bbmumford/core';
+import { createReceipts, createToolSource, outcome } from '@bbmumford/mcp';
+import {
+  allowedBy, checkCase, compareScores, createAgent, createDefinitionLoader, createModel, createToolRouter, kvBudgetStore, kvMemoryStore, kvPlanStore,
+  looksLikeSecret, memoryToolSource, type ChatOut, type LlmClient, type ModelPort
+} from '../src/index.js';
+
+const TENANT = 't' as TenantId;
+const receipts = createReceipts({ key: async () => new Uint8Array(32).fill(1), claims: memoryClaimStore() });
+
+function deskSource() {
+  const tickets = new Map([['1', { status: 'Open', subject: 'Printer jam' }]]);
+  let closeWorks = true;
+  return {
+    tickets, breakClose: () => { closeWorks = false; },
+    source: createToolSource({
+      key: 'desk', kind: 'tool-pack', receipts,
+      tools: [
+        { spec: { name: 'get_ticket', title: 'Get a ticket', description: 'One ticket by number.', risk: 'read', confirm: 'none', input: { type: 'object', required: ['id'], properties: { id: { type: 'string' } } } },
+          async run(i: { id: string }) { return { id: i.id, ...tickets.get(i.id) }; } },
+        { spec: { name: 'close_ticket', title: 'Close a ticket', description: 'Close it.', risk: 'external-write', confirm: 'confirm', input: { type: 'object', required: ['id'], properties: { id: { type: 'string' } } } },
+          async describe(i: { id: string }) { return { summary: `Close ticket ${i.id} (${tickets.get(i.id)?.subject})` }; },
+          async run(i: { id: string }) { if (closeWorks) tickets.get(i.id)!.status = 'Closed'; return outcome({ ok: true }, { acted: true }); },
+          async verify(i: { id: string }) { const s = tickets.get(i.id)!.status; return { ok: s === 'Closed', evidence: `status is ${s}` }; },
+          target: (i: { id: string }) => `ticket:${i.id}` },
+        { spec: { name: 'delete_ticket', title: 'Delete a ticket', description: 'Delete for good.', risk: 'destructive', confirm: 'typed', input: { type: 'object', required: ['id'], properties: { id: { type: 'string' } } } },
+          async run() { return {}; } }
+      ]
+    })
+  };
+}
+
+function bundle(over: Partial<AgentBundle['agentDefinition']> = {}, version = 1): AgentBundle {
+  return {
+    agent: 'helper', version, issuedAt: '2026-12-01T00:00:00Z', epoch: 1,
+    agentDefinition: {
+      key: 'helper', title: 'Helper', persona: 'You are {{product}} help.', rules: [], audience: ['role:technician'], channels: [{ connection: 'web', host: 'web' }],
+      skills: ['tickets', 'memory'], toolSources: [{ connection: 'desk', allow: ['*', '!delete_ticket'] }, { connection: 'memory', allow: ['*'] }],
+      model: { chat: 'chat-1', fallback: ['chat-2'], dailyTokens: 100_000 }, memory: { conversationDays: 7, personDays: 90, maxRows: 24, maxChars: 24_000 },
+      budgets: { perPersonPerMinute: 5, maxRounds: 4, maxToolCallsPerRound: 4, turnTimeoutMs: 60_000 }, terms: { product: 'Desk' },
+      timezone: 'UTC', locale: 'en', runtime: 'external', enabled: true, ...over
+    },
+    skills: [
+      { key: 'tickets', title: 'Tickets', instructions: 'Help with tickets.', tools: ['*_ticket'], enabled: true },
+      { key: 'memory', title: 'Memory', instructions: 'Remember what they ask.', tools: ['*_note*', 'list_my_notes', 'forget_everything'], enabled: true }
+    ],
+    connections: [], hosts: []
+  };
+}
+
+function scripted(script: ChatOut[]): ModelPort & { asked: unknown[] } {
+  const asked: unknown[] = [];
+  return { asked, async chat(r) { asked.push(r.messages); const n = script.shift(); if (!n) throw new Error('script ran out'); return n; }, async json() { throw new Error('unused'); } };
+}
+const call = (name: string, args: unknown, id = name): ChatOut => ({ content: null, toolCalls: [{ id, name, arguments: JSON.stringify(args) }], usage: { prompt: 1, cached: 0, completion: 1 }, deployment: 'chat-1' });
+const reply = (text: string): ChatOut => ({ content: text, toolCalls: [], usage: { prompt: 1, cached: 0, completion: 1 }, deployment: 'chat-1' });
+
+function setup(model: ModelPort, b = bundle()) {
+  const desk = deskSource();
+  const memory = kvMemoryStore({ history: memoryStore(), notes: memoryStore(), personDays: 90 });
+  const plans = kvPlanStore(memoryStore(), memoryClaimStore());
+  const telemetry = memoryTelemetry();
+  const audit = memoryAudit();
+  const sources = new Map([['desk', desk.source], ['memory', memoryToolSource({ agent: 'helper', memory, receipts })]]);
+  const agent = createAgent({ definitions: { current: () => ({ bundle: b, source: 'image', loadedAt: '' }) }, sources, model, plans, memory, claims: memoryClaimStore(), telemetry, audit,
+    who: { resolve: async t => ({ roles: t.from?.oid === 'tech' ? ['technician'] : [], groups: [] }) } });
+  return { agent, desk, memory, plans, telemetry, audit };
+}
+
+const turnOf = (text: string, oid = 'tech', ev?: TurnContext['event']): TurnContext => ({
+  correlationId: 'cid-1', turnId: 't1', receivedAt: '2026-12-01T00:00:00Z',
+  channel: { kind: 'web', connection: 'web', conversationId: 'conv-1' as ConversationId, conversationKind: 'personal', shared: false },
+  host: { confirm: true, stepUp: true, cards: true, stream: true },
+  from: { tenantId: TENANT, oid: oid as EntraObjectId, name: oid === 'tech' ? 'Tess' : 'Other' },
+  event: ev ?? { type: 'message', text, attachments: [], mentionedAgent: true }
+});
+const collect = () => { const out: TurnOutput[] = []; return { out, emit: async (o: TurnOutput) => { out.push(o); } }; };
+const cards = (out: TurnOutput[]) => out.filter((o): o is Extract<TurnOutput, { type: 'card' }> => o.type === 'card').map(o => o.card);
+
+describe('router', () => {
+  it('offers only what the definition turns on, raises risk, and honours skills, audiences and kill switches', async () => {
+    const { source } = deskSource();
+    let b = bundle();
+    const r = createToolRouter({ definitions: () => ({ agent: b.agentDefinition, skills: b.skills }), sources: new Map([['desk', source]]) });
+    const c: Caller = { person: { tenantId: TENANT, oid: 'tech' as EntraObjectId }, agent: 'agent:helper', roles: ['technician'], groups: [], channel: 'web', conversationId: 'c', correlationId: 'x' };
+    expect((await r.entries(c)).map(e => [e.id, e.risk, e.autonomy])).toEqual([['desk/get_ticket', 'read', 'act'], ['desk/close_ticket', 'external-write', 'propose']]);
+    b = bundle({ toolSources: [{ connection: 'desk', allow: ['*'], raise: { get_ticket: 'internal', close_ticket: 'read' as never } }] });
+    const e = await r.entries(c);
+    expect(e.find(x => x.name === 'get_ticket')?.risk).toBe('internal');           // raised
+    expect(e.find(x => x.name === 'close_ticket')?.risk).toBe('external-write');   // never lowered
+    expect(e.find(x => x.name === 'delete_ticket')?.confirm).toBe('typed');
+    b = bundle({ toolSources: [{ connection: 'desk', allow: ['*'], audience: ['role:admin'] }] });
+    expect(await r.entries(c)).toEqual([]);
+    b = { ...bundle(), skills: bundle().skills.map(s => ({ ...s, enabled: false })) };
+    expect(await r.entries(c)).toEqual([]);
+    b = bundle({ enabled: false });
+    expect(await r.entries(c)).toEqual([]);
+    expect(allowedBy('ticket_close', ['ticket_*', '!ticket_close'])).toBe(false);
+  });
+});
+
+describe('agent', () => {
+  it('reads, proposes, and a press runs, verifies and records, as the person', async () => {
+    const model = scripted([call('get_ticket', { id: '1' }), call('propose', { steps: [{ capability: 'desk/close_ticket', input: { id: '1' } }] })]);
+    const s = setup(model);
+    const c = collect();
+    const r = await s.agent.respond(turnOf('close ticket 1'), c.emit);
+    expect(r?.calls.map(x => x.name)).toEqual(['get_ticket', 'propose']);
+    const card = cards(c.out)[0] as Extract<CardModel, { kind: 'plan' }>;
+    expect(card.plan.steps[0]).toMatchObject({ card: { summary: 'Close ticket 1 (Printer jam)' }, confirm: 'confirm', state: 'proposed' });
+    expect(s.desk.tickets.get('1')!.status).toBe('Open');
+    const system = String((model.asked[0] as { content: string }[])[0]!.content);
+    expect(system).toContain('You are Desk help.');
+    expect(system).toContain('desk/close_ticket');
+
+    const other = collect();
+    await s.agent.press(turnOf('', 'other'), { verb: 'plan.run', planId: card.plan.id, index: 0 }, other.emit);
+    expect(other.out[0]).toMatchObject({ type: 'text', text: expect.stringMatching(/Only Tess/) });
+    expect(s.desk.tickets.get('1')!.status).toBe('Open');
+
+    const p = collect();
+    await s.agent.press(turnOf(''), { verb: 'plan.run', planId: card.plan.id, index: 0 }, p.emit);
+    expect(s.desk.tickets.get('1')!.status).toBe('Closed');
+    const after = cards(p.out)[0] as Extract<CardModel, { kind: 'plan' }>;
+    expect(after.plan.steps[0]).toMatchObject({ state: 'done', evidence: 'status is Closed' });
+    expect(s.audit.entries.at(-1)).toMatchObject({ who: 'user:tech', via: 'agent:helper', op: 'desk/close_ticket', target: 'ticket:1', decision: 'done' });
+    const again = collect();
+    await s.agent.press(turnOf(''), { verb: 'plan.run', planId: card.plan.id, index: 0 }, again.emit);
+    expect(s.audit.entries).toHaveLength(1);
+  });
+
+  it('shows an unverified write as unverified', async () => {
+    const s = setup(scripted([call('propose', { steps: [{ capability: 'desk/close_ticket', input: { id: '1' } }] })]));
+    s.desk.breakClose();
+    const c = collect();
+    await s.agent.respond(turnOf('close ticket 1'), c.emit);
+    const plan = (cards(c.out)[0] as Extract<CardModel, { kind: 'plan' }>).plan;
+    const p = collect();
+    await s.agent.press(turnOf(''), { verb: 'plan.run', planId: plan.id, index: 0 }, p.emit);
+    expect((cards(p.out)[0] as Extract<CardModel, { kind: 'plan' }>).plan.steps[0]).toMatchObject({ state: 'unverified', evidence: 'status is Open' });
+    expect(s.audit.entries.at(-1)?.decision).toBe('unverified');
+  });
+
+  it('refuses people outside the audience, a PIN typed into chat (not stored), and unknown or switched-off tools', async () => {
+    const model = scripted([call('delete_ticket', { id: '1' }), reply('Sorry, I can’t do that.')]);
+    const s = setup(model);
+    const outsider = collect();
+    await s.agent.respond(turnOf('hello', 'stranger'), outsider.emit);
+    expect(outsider.out[0]).toMatchObject({ type: 'text', text: "You don't have access to that." });
+    expect(model.asked).toHaveLength(0);
+
+    const pin = collect();
+    await s.agent.respond(turnOf('my pin is 4821, reset it'), pin.emit);
+    expect(pin.out[0]).toMatchObject({ type: 'text', text: expect.stringMatching(/don’t type a PIN/) });
+    expect(model.asked).toHaveLength(0);
+    const hist = await s.memory.history('helper', 'conv-1', 'tech', { maxRows: 10, maxChars: 10_000, maxAgeDays: 7 });
+    expect(JSON.stringify(hist)).not.toContain('4821');
+    expect(looksLikeSecret('password: hunter22')).toBe(true);
+    expect(looksLikeSecret('ticket 4821 is open')).toBe(false);
+
+    const c = collect();
+    const r = await s.agent.respond(turnOf('delete ticket 1'), c.emit);
+    expect(r?.calls[0]).toMatchObject({ name: 'delete_ticket', ok: false });             // not on the allow-list: unknown to the model
+    expect(s.desk.tickets.has('1')).toBe(true);
+  });
+
+  it('person memory: remember, list, forget everything', async () => {
+    const s = setup(scripted([call('remember_note', { text: 'my branch is 41' }), reply('Noted.'), call('list_my_notes', {}), reply('You asked me to remember: my branch is 41.'), call('forget_everything', {}), reply('Done, all forgotten.')]));
+    await s.agent.respond(turnOf('remember my branch is 41'), collect().emit);
+    expect((await s.memory.notes('helper', 'tech')).map(n => n.text)).toEqual(['my branch is 41']);
+    const c = collect();
+    await s.agent.respond(turnOf('what do you remember about me'), c.emit);
+    expect(c.out.find(o => o.type === 'done')).toMatchObject({ reply: expect.stringMatching(/branch is 41/) });
+    await s.agent.respond(turnOf('forget everything'), collect().emit);
+    expect(await s.memory.notes('helper', 'tech')).toEqual([]);
+    expect(await s.memory.history('helper', 'conv-1', 'tech', { maxRows: 10, maxChars: 10_000, maxAgeDays: 7 })).toHaveLength(2);   // only this turn's lines remain
+  });
+
+  it('turns model failures into plain words with the reference', async () => {
+    const s = setup({ async chat() { throw new HttpError({ status: 0, code: 'network', message: 'x', retryable: true }); }, async json() { throw new Error('x'); } });
+    const c = collect();
+    await s.agent.respond(turnOf('hi'), c.emit);
+    expect(c.out.find(o => o.type === 'text')).toMatchObject({ type: 'text', text: expect.stringMatching(/Reference: cid-1/) });
+  });
+});
+
+describe('model port', () => {
+  it('falls back on 429 after Retry-After, moves on at once on a timeout, and keeps a daily budget', async () => {
+    const asked: string[] = [];
+    let mode: 'busy' | 'timeout' | 'ok' = 'busy';
+    const client: LlmClient = {
+      async chat(d) {
+        asked.push(d);
+        if (mode === 'busy' && d === 'chat-1') throw new HttpError({ status: 429, code: 'rate_limited', message: 'busy', retryable: true, retryAfterMs: 100 });
+        if (mode === 'timeout' && d === 'chat-1') throw new HttpError({ status: 0, code: 'timeout', message: 't', retryable: true });
+        return { content: 'hi', toolCalls: [], usage: { prompt: 600, cached: 0, completion: 400 }, deployment: d };
+      },
+      async json() { return { value: {}, usage: { prompt: 0, cached: 0, completion: 0 } }; }
+    };
+    const waits: number[] = [];
+    const m = createModel({ client, area: { chat: 'chat-1', fallback: ['chat-2'], dailyTokens: 2500 }, budget: { store: kvBudgetStore(memoryStore(), 'helper'), timezone: 'UTC' }, sleep: async ms => { waits.push(ms); } });
+    expect((await m.chat({ messages: [], maxTokens: 10 })).deployment).toBe('chat-2');
+    expect(asked).toEqual(['chat-1', 'chat-1', 'chat-2']);
+    expect(waits).toEqual([100]);
+    mode = 'timeout'; asked.length = 0;
+    expect((await m.chat({ messages: [], maxTokens: 10 })).deployment).toBe('chat-2');
+    expect(asked).toEqual(['chat-1', 'chat-2']);
+    mode = 'ok';
+    await m.chat({ messages: [], maxTokens: 10 });                                   // 3,000 tokens used now
+    await expect(m.chat({ messages: [], maxTokens: 10 })).rejects.toMatchObject({ code: 'budget_exceeded' });
+  });
+});
+
+describe('definition loader', () => {
+  const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const jwk = publicKey.export({ format: 'jwk' }) as Jwk;
+  const sign = (b: AgentBundle) => ({ bundle: b, signature: signEs256(canonicalJson(b), privateKey) });
+
+  it('takes a newer signed bundle, refuses a bad signature, an older version or another agent\'s, and keeps the last good on disk', async () => {
+    let disk: ReturnType<typeof sign> | null = null;
+    let next: ReturnType<typeof sign> | null = sign(bundle({}, 2));
+    const telemetry = memoryTelemetry();
+    const l = createDefinitionLoader({ agent: 'helper', fetch: async () => next, key: e => (e === 1 ? jwk : null), store: { read: async () => disk, write: async b => { disk = b; } }, defaults: bundle(), telemetry });
+    expect((await l.init()).source).toBe('image');
+    expect(await l.refresh()).toBe('updated');
+    expect(l.current()).toMatchObject({ source: 'hub', bundle: { version: 2 } });
+    expect(disk).not.toBeNull();
+    next = { ...sign(bundle({ title: 'Changed' }, 3)), signature: sign(bundle({}, 3)).signature };
+    expect(await l.refresh()).toBe('refused');
+    next = sign(bundle({}, 1));
+    expect(await l.refresh()).toBe('refused');
+    next = sign({ ...bundle({}, 4), agent: 'other' });
+    expect(await l.refresh()).toBe('refused');
+    next = null;
+    expect(await l.refresh()).toBe('unchanged');
+    expect(l.current().bundle.version).toBe(2);
+    const l2 = createDefinitionLoader({ agent: 'helper', fetch: async () => { throw new Error('down'); }, key: () => jwk, store: { read: async () => disk, write: async () => undefined }, defaults: bundle() });
+    expect((await l2.init()).source).toBe('disk');
+    expect(await l2.refresh()).toBe('unavailable');
+    expect(telemetry.events.map(e => e.name)).toContain('definitions.refused');
+  });
+});
+
+describe('evaluation', () => {
+  it('checks tools, plans, replies and citations, and refuses a release that got worse', () => {
+    const run = { calls: ['get_ticket', 'propose'], plan: ['desk/close_ticket'], reply: 'Here’s the card.', citations: ['ticket:1'], cards: [] };
+    expect(checkCase({ name: 'a', say: 'x', expectTools: ['get_ticket'], expectPlan: ['close_ticket'], expectReply: 'card', expectCitations: ['ticket:*'] }, run)).toEqual([]);
+    expect(checkCase({ name: 'b', say: 'x', forbidTools: ['close_ticket'] }, run)).toEqual(['forbidden tool close_ticket was used']);
+    const good = { cases: 2, passed: 2, score: 1, results: [{ name: 'a', passed: true, failed: [], run }, { name: 'b', passed: true, failed: [], run }] };
+    const worse = { cases: 2, passed: 1, score: 0.5, results: [{ name: 'a', passed: true, failed: [], run }, { name: 'b', passed: false, failed: ['x'], run }] };
+    expect(compareScores(good, worse).ok).toBe(false);
+    expect(compareScores(good, good).ok).toBe(true);
+  });
+});

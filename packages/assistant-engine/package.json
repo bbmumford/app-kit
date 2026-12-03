@@ -24,6 +24,6 @@
   "dependencies": {
     "@bbmumford/bot-contracts": "0.0.0",
     "@bbmumford/core": "0.0.0",
-    "@bbmumford/bot-cards": "0.0.0"
+    "@bbmumford/mcp": "0.0.0"
   }
 }
