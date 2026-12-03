@@ -8,6 +8,8 @@
     { "path": "packages/bot-cards" },
     { "path": "packages/bot-core" },
     { "path": "packages/assistant-engine" },
-    { "path": "packages/bot-testing" }
+    { "path": "packages/bot-testing" },
+    { "path": "packages/tool-packs" },
+    { "path": "packages/chat-ui" }
   ]
 }
