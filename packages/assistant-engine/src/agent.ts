@@ -44,6 +44,8 @@ export interface AgentOptions {
   offers?: KeyValueStore<PlanOffer>;
   /** Can this person be reached in their own 1:1 chat (private tools asked for in a shared chat)? Default: yes. */
   reachPrivately?(turn: TurnContext): Promise<boolean>;
+  /** The images that travel with this message (screenshots), as data URLs the model can read; never stored. */
+  images?(turn: TurnContext): Promise<{ dataUrl: string }[]>;
 }
 
 export type Emit = (o: TurnOutput) => Promise<void>;
@@ -135,7 +137,8 @@ export function createAgent(o: AgentOptions): Agent {
       const a = d.agentDefinition;
       const t0 = now();
       if (turn.event.type !== 'message') return null;
-      const text = turn.event.text.trim();
+      const images = o.images ? await o.images(turn).catch(() => []) : [];
+      const text = turn.event.text.trim() || (images.length ? '(sent a screenshot)' : '');
       try {
         if (!a.enabled) { await say(emit, errorText('disabled', turn.correlationId)); return null; }
         const c = await caller(turn);
@@ -193,7 +196,7 @@ export function createAgent(o: AgentOptions): Agent {
           system, history: trimHistory(history as ChatMessage[], a.memory.maxChars), tools, maxRounds: a.budgets.maxRounds, maxToolCallsPerRound: a.budgets.maxToolCallsPerRound,
           emit, memory: (role, line) => o.memory.append(a.key, turn.channel.conversationId, personKey(c), [{ role, content: line }]),
           metric: (name, data) => o.telemetry.event(name, { agent: a.key, correlationId: turn.correlationId, ...data })
-        }, text);
+        }, text, images);
         if (r.citations.length) await emit({ type: 'citations', citations: r.citations });
         if (r.reply) await emit({ type: 'text', text: r.reply, final: true });
         await emit({ type: 'done', reply: r.reply });

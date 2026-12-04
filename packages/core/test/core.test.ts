@@ -151,6 +151,19 @@ describe('jwt', () => {
     expect(await verifyJwt(k.sign(base), { keys: ks, issuers: [base.iss], audiences: ['api://agent'], now: () => now })).toMatchObject({ ok: true });
   });
 
+  it('says keys_unavailable when it never had keys and can\'t fetch them; keeps the keys it has when a refresh fails', async () => {
+    let up = false;
+    const { fetch } = fakeFetch(() => (up ? { status: 200, body: { keys: [k.jwk] } } : { status: 503, body: {} }));
+    let clock = 1_000_000;
+    const ks = createKeySet({ jwksUri: 'https://keys.example/jwks', fetch, now: () => clock });
+    expect(await verifyJwt(k.sign(base), { keys: ks, issuers: [base.iss], audiences: ['api://agent'], now: () => now })).toMatchObject({ ok: false, reason: 'keys_unavailable' });
+    up = true; clock += 61_000;
+    expect((await ks.key('k1'))?.jwk.kid).toBe('k1');
+    up = false; clock += 3_600_000;                                                   // a refresh that fails later
+    expect(await ks.key('k2').catch(() => 'threw')).toBeNull();
+    expect((await ks.key('k1'))?.jwk.kid).toBe('k1');                               // the keys it had are kept
+  });
+
   it('ES256 detached signatures', () => {
     const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
     const jwk = publicKey.export({ format: 'jwk' }) as Jwk;

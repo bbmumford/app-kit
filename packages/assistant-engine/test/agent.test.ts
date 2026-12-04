@@ -63,14 +63,14 @@ function scripted(script: ChatOut[]): ModelPort & { asked: unknown[] } {
 const call = (name: string, args: unknown, id = name): ChatOut => ({ content: null, toolCalls: [{ id, name, arguments: JSON.stringify(args) }], usage: { prompt: 1, cached: 0, completion: 1 }, deployment: 'chat-1' });
 const reply = (text: string): ChatOut => ({ content: text, toolCalls: [], usage: { prompt: 1, cached: 0, completion: 1 }, deployment: 'chat-1' });
 
-function setup(model: ModelPort, b = bundle(), o: { privateClose?: boolean; reach?: boolean } = {}) {
+function setup(model: ModelPort, b = bundle(), o: { privateClose?: boolean; reach?: boolean; images?: { dataUrl: string }[] } = {}) {
   const desk = deskSource(o);
   const memory = kvMemoryStore({ history: memoryStore(), notes: memoryStore(), personDays: 90 });
   const plans = kvPlanStore(memoryStore(), memoryClaimStore());
   const telemetry = memoryTelemetry();
   const audit = memoryAudit();
   const sources = new Map([['desk', desk.source], ['memory', memoryToolSource({ agent: 'helper', memory, receipts })]]);
-  const agent = createAgent({ definitions: { current: () => ({ bundle: b, source: 'image', loadedAt: '' }) }, sources, model, plans, memory, claims: memoryClaimStore(), telemetry, audit, offers: memoryStore(), ...(o.reach !== undefined ? { reachPrivately: async () => o.reach! } : {}),
+  const agent = createAgent({ definitions: { current: () => ({ bundle: b, source: 'image', loadedAt: '' }) }, sources, model, plans, memory, claims: memoryClaimStore(), telemetry, audit, offers: memoryStore(), ...(o.reach !== undefined ? { reachPrivately: async () => o.reach! } : {}), ...(o.images ? { images: async () => o.images! } : {}),
     who: { resolve: async t => ({ roles: t.from?.oid === 'tech' ? ['technician'] : [], groups: [], email: `${t.from?.oid}@Example.test` }) } });
   return { agent, desk, memory, plans, telemetry, audit };
 }
@@ -145,6 +145,20 @@ describe('agent', () => {
     await s.agent.respond(turnOf('show ticket 7'), c.emit);
     expect(cards(c.out)).toEqual([{ kind: 'facts', title: 'Ticket 7', facts: [] }]);
     expect(JSON.stringify(model.asked.at(-1))).toContain('{\\"id\\":\\"7\\"}');
+  });
+
+  it('the daily budget counts every call even when instances add at the same moment (an ETag race re-reads and retries)', async () => {
+    const store = kvBudgetStore(memoryStore(), 'helper');
+    await Promise.all(Array.from({ length: 8 }, () => store.add('2026-12-04', 10)));
+    expect(await store.used('2026-12-04')).toBe(80);
+  });
+
+  it('screenshots sent with a message reach the model as images, never memory; a message that is only a screenshot still gets a turn', async () => {
+    const model = scripted([reply('That is a printer error.')]);
+    const s = setup(model, bundle(), { images: [{ dataUrl: 'data:image/png;base64,AAAA' }] });
+    await s.agent.respond(turnOf(''), collect().emit);
+    const user = (model.asked[0] as { role: string; content: unknown }[]).at(-1)!;
+    expect(user.content).toEqual([{ type: 'text', text: '(sent a screenshot)' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA', detail: 'auto' } }]);
   });
 
   it('a reply that imitates an engine record line is not sent: the model is asked again once, then the lines are dropped', async () => {

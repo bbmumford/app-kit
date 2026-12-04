@@ -99,10 +99,13 @@ export function kvBudgetStore(kv: KeyValueStore<{ tokens: number }>, key: string
   return {
     async used(day) { try { return (await kv.get(`${key}:${day}`))?.value.tokens ?? 0; } catch { return null; } },
     async add(day, tokens) {
-      for (let i = 0; i < 5; i++) {
+      // another instance counted at the same moment (its write changed the ETag): read again and add again, after a
+      // short random wait so writers that collided don't collide again
+      for (let i = 0; i < 20; i++) {
         const cur = await kv.get(`${key}:${day}`);
         const r = cur ? await kv.put(`${key}:${day}`, { tokens: cur.value.tokens + tokens }, { ifMatch: cur.etag }) : await kv.put(`${key}:${day}`, { tokens }, { ifNoneMatch: '*' });
         if (r.ok) return;
+        await new Promise(res => setTimeout(res, Math.floor(Math.random() * 15)));
       }
     }
   };
