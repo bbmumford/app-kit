@@ -1,5 +1,9 @@
 # @bbmumford/bot-testing
 
+## 0.4.0
+
+- Added: verifier contract cases: no channel, not yet valid, another issuer, another audience, an audience list, no service address, a bad signature; and acceptance of a token expired within the clock skew and of a trailing-slash difference.
+
 ## 0.3.0
 
 - Released with the kit; no changes in this package.

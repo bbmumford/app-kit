@@ -1,5 +1,10 @@
 # @bbmumford/bot-core
 
+## 0.4.0
+
+- Added: a card button whose handler fails gives the presser a reference in their own 1:1 chat (`friendlyMessage('internal', id)`), never the error, and logs the error (`teams.action`) with the id the activity was accepted with.
+- Fixed: the Teams verifier refused a service address that differed only by a trailing slash; it also accepted a token with no `serviceurl` claim and a token whose audience was a list that named this bot among others. A trailing slash is no difference now; the other two are refused (`service_url`, `audience`).
+
 ## 0.3.0
 
 - Added: notices leave out the route's conversations listed in `to.exclude`.

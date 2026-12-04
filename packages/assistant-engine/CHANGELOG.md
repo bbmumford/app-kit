@@ -1,5 +1,15 @@
 # @bbmumford/assistant-engine
 
+## 0.4.0
+
+- Added: private tools (`ToolSpec.private`). Asked for in a shared chat, the plan card goes only to the person's own 1:1 chat with the agent, and the shared chat sees only the record it changes. `AgentOptions.reachPrivately(turn)` says whether the person has a 1:1 chat; when they have none, nothing is drafted and the model is told why.
+- Added: a reply that imitates the engine's own record lines (`[PROPOSED …]`, `[DONE …]` and the rest) is not sent. The model is told once and asked again; a second one loses those lines. Metric `engine.fake_record`.
+- Added: screenshots. `AgentOptions.images(turn)` gives the images that travel with a message (data URLs); they reach the model with the message and are never stored. A message that is only a screenshot still gets a turn.
+- Added: `PressInput.onRunning`. A pressed step is redrawn as running, with no buttons, once it is recorded and before it runs; the result replaces it in place.
+- Added: both `agent.turn` events carry the turn's correlation id.
+- Changed: a card button's form field that the person emptied is left out of the step (an optional field stays unset) instead of being sent empty.
+- Fixed: the daily budget lost counts when many instances added at the same moment. A write that meets a changed ETag reads again and adds again, up to 20 times, after a short random wait.
+
 ## 0.3.0
 
 - Added: card buttons that open a one-step plan. `agent.offer(spec)` keeps the tool, its fixed input and the form's inputs (option `offers`, a store) and returns the button; `agent.quick(turn, { offer, values })` drafts the step as whoever pressed it, from the offer and only the form's own values. The press is the confirmation, so a `confirm`-level step runs at once (its card shows it working, then the result); a typed or destructive step waits on its card for a normal press.

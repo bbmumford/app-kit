@@ -1,5 +1,9 @@
 # @bbmumford/mcp
 
+## 0.4.0
+
+- Released with the kit; no changes in this package.
+
 ## 0.3.0
 
 - Added: `outcome(output, { card })`: a read can give the person a card (a status table, a trace) beside the data the model reads.

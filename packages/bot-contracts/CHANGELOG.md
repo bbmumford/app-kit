@@ -1,5 +1,9 @@
 # @bbmumford/bot-contracts
 
+## 0.4.0
+
+- Added: `ToolSpec.private` (see assistant-engine).
+
 ## 0.3.0
 
 - Added: `Notice.to.exclude`, conversations of the route a notice leaves out (the chat a thing was asked in already has its own card).

@@ -18,6 +18,7 @@ The channels. Each turns its event into the same neutral turn for the engine.
 - **Schedules** (`createScheduler`): once per slot across every instance.
 - **Notices** (`createNoticeService`): one card per id and version, edited or withdrawn in place; a notice can leave out route conversations (`to.exclude`), such as the chat the thing was asked in.
 - **Card buttons that open a plan:** the Teams and web channels pass a `plan.quick` press (the offer id and the form's typed values only) to the agent.
+- **A failing button:** the presser gets a reference in their own 1:1 chat, never the error; the error is logged with the id the activity was accepted with.
 
 The Teams messaging endpoint must not sit behind a Static Web App proxy.
 

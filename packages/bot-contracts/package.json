@@ -1,6 +1,6 @@
 {
   "name": "@bbmumford/bot-contracts",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Zero-dependency types shared by the agent packages: ids, the channel-neutral turn, risk classes and confirmation, tools and tool sources, plans, cards, policy, agent and skill definitions, and the ports between channels and the engine.",
   "license": "MIT",
   "type": "module",
