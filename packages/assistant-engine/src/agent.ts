@@ -220,7 +220,8 @@ export function createAgent(o: AgentOptions): Agent {
       if (p.verb === 'plan.refresh') { const plan = await o.plans.get(p.planId); r = { plan, note: null }; }
       else if (p.verb === 'plan.skip') r = await skipStep(e, t, p.planId, p.index ?? -1);
       else if (p.verb === 'plan.cancel') r = await cancelPlan(e, t, p.planId);
-      else r = await runStep(e, t, { planId: p.planId, index: p.index ?? -1, ...(p.typed !== undefined ? { typed: p.typed } : {}) });
+      else r = await runStep(e, t, { planId: p.planId, index: p.index ?? -1, ...(p.typed !== undefined ? { typed: p.typed } : {}),
+        onRunning: plan => emit({ type: 'card', card: { kind: 'plan', plan }, key: `plan:${plan.id}` }) });  // the buttons go at once
       if (r.notProposer) { if (r.note) await emit({ type: 'text', text: r.note, final: true }); }
       else if (r.plan) {
         await emit({ type: 'card', card: { kind: 'plan', plan: r.plan, ...(r.note ? { note: r.note } : {}) }, key: `plan:${r.plan.id}` });

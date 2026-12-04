@@ -125,14 +125,22 @@ describe('agent', () => {
     const other = collect();
     await s.agent.press(turnOf('', 'other'), { verb: 'plan.run', planId: card.plan.id, index: 0 }, other.emit);
     expect(other.out[0]).toMatchObject({ type: 'text', text: expect.stringMatching(/Only Tess/) });
+    expect(cards(other.out)).toEqual([]);                                       // an outsider's press leaves the card alone
     expect(s.desk.tickets.get('1')!.status).toBe('Open');
 
     const p = collect();
     await s.agent.press(turnOf(''), { verb: 'plan.run', planId: card.plan.id, index: 0 }, p.emit);
     expect(s.desk.tickets.get('1')!.status).toBe('Closed');
-    const after = cards(p.out)[0] as Extract<CardModel, { kind: 'plan' }>;
+    const shown = cards(p.out) as Extract<CardModel, { kind: 'plan' }>[];
+    expect(shown).toHaveLength(2);                                              // running at once (no buttons), then the result
+    expect(shown[0]!.plan.steps[0]!.state).toBe('running');
+    const after = shown[1]!;
     expect(after.plan.steps[0]).toMatchObject({ state: 'done', evidence: 'status is Closed' });
     expect(s.audit.entries.at(-1)).toMatchObject({ who: 'user:tech', via: 'agent:helper', op: 'desk/close_ticket', target: 'ticket:1', decision: 'done' });
+    const history = await s.memory.history('helper', 'conv-1', 'tech', { maxRows: 20, maxChars: 10_000, maxAgeDays: 7 });
+    expect(history.filter(m => m.role === 'system').map(m => m.content)).toEqual([            // the engine's records, apart from what the agent said
+      expect.stringMatching(/^\[PROPOSED plan .+: not done yet\]$/), expect.stringMatching(/^\[DONE desk\/close_ticket 'Close ticket 1 \(Printer jam\)': /)]);
+    expect(history.filter(m => m.role === 'assistant').some(m => String(m.content).startsWith('['))).toBe(false);
     const again = collect();
     await s.agent.press(turnOf(''), { verb: 'plan.run', planId: card.plan.id, index: 0 }, again.emit);
     expect(s.audit.entries).toHaveLength(1);
@@ -238,7 +246,7 @@ describe('agent', () => {
     const plan = (cards(c.out)[0] as Extract<CardModel, { kind: 'plan' }>).plan;
     const p = collect();
     await s.agent.press(turnOf(''), { verb: 'plan.run', planId: plan.id, index: 0 }, p.emit);
-    expect((cards(p.out)[0] as Extract<CardModel, { kind: 'plan' }>).plan.steps[0]).toMatchObject({ state: 'unverified', evidence: 'status is Open' });
+    expect((cards(p.out).at(-1) as Extract<CardModel, { kind: 'plan' }>).plan.steps[0]).toMatchObject({ state: 'unverified', evidence: 'status is Open' });
     expect(s.audit.entries.at(-1)?.decision).toBe('unverified');
   });
 
@@ -276,12 +284,14 @@ describe('agent', () => {
   });
 
   it('person memory: remember, list, forget everything', async () => {
-    const s = setup(scripted([call('remember_note', { text: 'my branch is 41' }), reply('Noted.'), call('list_my_notes', {}), reply('You asked me to remember: my branch is 41.'), call('forget_everything', {}), reply('Done, all forgotten.')]));
+    const model = scripted([call('remember_note', { text: 'my branch is 41' }), reply('Noted.'), call('list_my_notes', {}), reply('You asked me to remember: my branch is 41.'), call('forget_everything', {}), reply('Done, all forgotten.')]);
+    const s = setup(model);
     await s.agent.respond(turnOf('remember my branch is 41'), collect().emit);
     expect((await s.memory.notes('helper', 'tech')).map(n => n.text)).toEqual(['my branch is 41']);
     const c = collect();
     await s.agent.respond(turnOf('what do you remember about me'), c.emit);
     expect(c.out.find(o => o.type === 'done')).toMatchObject({ reply: expect.stringMatching(/branch is 41/) });
+    expect(String((model.asked[2] as { content: string }[])[0]!.content)).toContain('What they asked you to remember:\n- my branch is 41');   // every later turn's prompt
     await s.agent.respond(turnOf('forget everything'), collect().emit);
     expect(await s.memory.notes('helper', 'tech')).toEqual([]);
     expect(await s.memory.history('helper', 'conv-1', 'tech', { maxRows: 10, maxChars: 10_000, maxAgeDays: 7 })).toHaveLength(2);   // only this turn's lines remain

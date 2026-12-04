@@ -153,7 +153,11 @@ export async function propose(env: EngineEnv, t: Turn, steps: StepCall[]): Promi
   };
 }
 
-export interface PressInput { planId: string; index: number; typed?: string | null }
+export interface PressInput {
+  planId: string; index: number; typed?: string | null;
+  /** Called once the step is recorded as running and before it runs (a copy of the plan), so the card can show it at once. */
+  onRunning?: (plan: Plan) => Promise<void>;
+}
 
 /** A press: order, proposer, expiry, once-only, confirmation (the app's receipt), the call as the person, read-back, memory. */
 export async function runStep(env: EngineEnv, t: Turn, i: PressInput): Promise<EngineResult> {
@@ -210,6 +214,7 @@ export async function runStep(env: EngineEnv, t: Turn, i: PressInput): Promise<E
   s.attempt = attempt;
   s.state = 'running'; s.startedAt = stamp(env.now()); s.at = s.startedAt; s.by = t.name; s.error = null; s.evidence = null;
   try { await env.store.save(plan); } catch (e) { s.state = attempt > 1 ? 'failed' : 'proposed'; return show(`Not run: ${(e as Error).message}`); }
+  if (i.onRunning) await i.onRunning(structuredClone(plan)).catch(() => undefined);
 
   let r: ToolResult;
   try {
