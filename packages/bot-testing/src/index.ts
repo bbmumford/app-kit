@@ -185,6 +185,7 @@ export function verifierContract(t: TestRunner, make: (issuer: FakeIssuer) => In
       ['service_url', () => botToken(issuer, a, { serviceurl: 'https://smba.trafficmanager.net/other/' })],
       ['tenant', () => botToken(issuer, a), { ...a, conversation: { ...(a.conversation as object), tenantId: 'other-tenant' }, channelData: { tenant: { id: 'other-tenant' } } }],
       ['channel', () => botToken(issuer, a), { ...a, channelId: 'webchat' }],
+      ['channel', () => botToken(issuer, a), { ...a, channelId: undefined }],
       ['not_yet_valid', () => botToken(issuer, a, { nbf: Math.floor(Date.now() / 1000) + 3600 })],
       ['issuer', () => issuer.sign({ iss: 'https://issuer.example.test/', aud: BOT_APP, serviceurl: a.serviceUrl })],
       ['audience', () => botToken(issuer, a, { aud: 'another-app' })],

@@ -7,7 +7,7 @@
 import type {
   ActivityId, CardModel, ChannelRef, ConversationId, Delivery, DeliveryResult, HostAbilities, OutboundMessage, PersonRef, ProactiveSender, TurnContext, TurnOutput
 } from '@bbmumford/bot-contracts';
-import { kitError } from '@bbmumford/bot-contracts';
+import { friendlyMessage, kitError } from '@bbmumford/bot-contracts';
 import { attachment, formValues, typedOf, type RenderOptions } from '@bbmumford/bot-cards';
 import { newId, type ClaimStore, type KeyValueStore, type Telemetry } from '@bbmumford/core';
 import type { InboundAuthenticator } from './teams-auth.js';
@@ -217,7 +217,14 @@ export function createTeamsChannel(o: TeamsChannelOptions): TeamsChannel {
         await o.agent.press(turn, { verb: ev.verb as PlanVerb, planId: ev.data.plan, ...(index !== undefined ? { index, typed: typedOf(ev.data, index) } : {}) }, emit);
         return;
       }
-      if (!(o.actions && (await o.actions(turn, emit))) && turn.from) await toPerson(turn.from, { text: "That button isn't something I can do." });
+      let handled = false;
+      try { handled = !!o.actions && (await o.actions(turn, emit)); }
+      catch (e) {                                   // a failing button: a reference for the presser alone, never the error itself
+        o.telemetry.exception(e, { where: 'teams.action', verb: ev.verb, correlationId: job.correlationId });
+        if (turn.from) await toPerson(turn.from, { text: friendlyMessage('internal', job.correlationId) });
+        return;
+      }
+      if (!handled && turn.from) await toPerson(turn.from, { text: "That button isn't something I can do." });
     }
   }
 

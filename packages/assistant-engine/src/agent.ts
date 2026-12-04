@@ -200,12 +200,12 @@ export function createAgent(o: AgentOptions): Agent {
         if (r.citations.length) await emit({ type: 'citations', citations: r.citations });
         if (r.reply) await emit({ type: 'text', text: r.reply, final: true });
         await emit({ type: 'done', reply: r.reply });
-        o.telemetry.event('agent.turn', { agent: key, channel: turn.channel.kind, outcome: 'answered', rounds: r.rounds, tools: r.calls.length, cards: r.cards, ms: now() - t0, bundle: d.version });
+        o.telemetry.event('agent.turn', { agent: key, channel: turn.channel.kind, outcome: 'answered', rounds: r.rounds, tools: r.calls.length, cards: r.cards, ms: now() - t0, bundle: d.version, correlationId: turn.correlationId });
         return r;
       } catch (err) {
         const code: KitErrorCode = err instanceof ModelError ? (err.code === 'model_refused' ? 'model_unavailable' : err.code) : 'internal';
         if (code === 'internal') o.telemetry.exception(err, { where: 'agent.respond', correlationId: turn.correlationId });
-        o.telemetry.event('agent.turn', { agent: key, outcome: 'failed', code, ms: now() - t0 });
+        o.telemetry.event('agent.turn', { agent: key, outcome: 'failed', code, ms: now() - t0, correlationId: turn.correlationId });
         await say(emit, errorText(code, turn.correlationId));
         return null;
       }

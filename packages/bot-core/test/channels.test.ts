@@ -124,6 +124,27 @@ describe('teams channel', () => {
     expect(t.connector.updated.at(-1)).toMatchObject({ conversationId: '19:changes@thread.v2' });
   });
 
+  it('a key not endorsed for the channel is refused; a failing button gives the presser a reference, never the error; each turn carries the id made at the door', async () => {
+    const other = fakeIssuer({ endorsements: ['skype'] });
+    const v = createBotFrameworkVerifier({ appIds: [BOT_APP], tenants: [TEST_TENANT], keys: other.keys });
+    const a = activity({ text: 'hi' });
+    expect(await v.verify({ authorization: `Bearer ${botToken(other, a)}` }, a as never)).toMatchObject({ ok: false, reason: 'endorsement' });
+    const t = teams();
+    await t.post(activity({ text: 'hi', from: 'person-0001' }));                  // their 1:1 is on record
+    const telemetry = memoryTelemetry();
+    const ch = createTeamsChannel({ connection: 'teams', appIds: [BOT_APP], verifier: createBotFrameworkVerifier({ appIds: [BOT_APP], tenants: [TEST_TENANT], keys: t.issuer.keys }),
+      connector: t.connector, conversations: t.conversations, claims: memoryClaimStore(), posts: memoryStore(), agent: fakeAgent().agent, render: { universalActions: true, theme: { productName: 'Helper' } },
+      routes: () => ({}), telemetry, actions: async () => { throw new Error('secret stack detail'); } });
+    const press = activity({ invoke: 'adaptiveCard/action', kind: 'groupChat', conversation: '19:group@thread.v2', value: { action: { verb: 'alert.snooze', data: { key: 'k' } } } });
+    await ch.http({ headers: { authorization: `Bearer ${botToken(t.issuer, press)}` }, body: press });
+    const note = t.connector.sent.at(-1)!;
+    expect(note.conversationId).toBe('a:person-0001');
+    expect(String(note.activity.text)).toMatch(/Reference: cid_/);
+    expect(String(note.activity.text)).not.toContain('secret stack detail');
+    const accepted = telemetry.events.find(e => e.name === 'channel.activity' && e.props.outcome === 'accepted')!.props.correlationId;
+    expect(telemetry.errors.at(-1)?.props).toMatchObject({ where: 'teams.action', correlationId: accepted });
+  });
+
   it('a press by someone with no 1:1 chat on record: the note about it goes nowhere, never the shared chat', async () => {
     const t = teams();
     await t.post(activity({ text: 'help', kind: 'groupChat', conversation: '19:group@thread.v2', mention: true }));

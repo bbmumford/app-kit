@@ -292,6 +292,10 @@ describe('agent', () => {
     const c = collect();
     await s.agent.respond(turnOf('hi'), c.emit);
     expect(c.out.find(o => o.type === 'text')).toMatchObject({ type: 'text', text: expect.stringMatching(/Reference: cid-1/) });
+    expect(s.telemetry.errors.at(-1)?.props).toMatchObject({ correlationId: 'cid-1' });          // the full detail is logged with the turn's id
+    const ok = setup(scripted([reply('Hello.')]));
+    await ok.agent.respond(turnOf('hi'), collect().emit);
+    expect(ok.telemetry.events.find(e => e.name === 'engine.model')?.props).toMatchObject({ correlationId: 'cid-1' });
   });
 });
 
@@ -319,6 +323,26 @@ describe('model port', () => {
     mode = 'ok';
     await m.chat({ messages: [], maxTokens: 10 });                                   // 3,000 tokens used now
     await expect(m.chat({ messages: [], maxTokens: 10 })).rejects.toMatchObject({ code: 'budget_exceeded' });
+  });
+
+  it('never waits longer than the cap (a long Retry-After moves on to the fallback), and a 400 is neither retried nor sent to the fallback', async () => {
+    const asked: string[] = [];
+    let status = 429;
+    const client: LlmClient = {
+      async chat(d) {
+        asked.push(d);
+        if (d === 'chat-1') throw new HttpError({ status, code: status === 429 ? 'rate_limited' : 'bad_request', message: 'no', retryable: status === 429, ...(status === 429 ? { retryAfterMs: 30_000 } : {}) });
+        return { content: 'hi', toolCalls: [], usage: { prompt: 1, cached: 0, completion: 1 }, deployment: d };
+      },
+      async json() { return { value: {}, usage: { prompt: 0, cached: 0, completion: 0 } }; }
+    };
+    const waits: number[] = [];
+    const m = createModel({ client, area: { chat: 'chat-1', fallback: ['chat-2'], dailyTokens: 100_000 }, budget: { store: kvBudgetStore(memoryStore(), 'helper'), timezone: 'UTC' }, sleep: async ms => { waits.push(ms); } });
+    expect((await m.chat({ messages: [], maxTokens: 10 })).deployment).toBe('chat-2');
+    expect(waits.every(w => w <= 5000)).toBe(true);
+    status = 400; asked.length = 0;
+    await expect(m.chat({ messages: [], maxTokens: 10 })).rejects.toBeTruthy();
+    expect(asked).toEqual(['chat-1']);
   });
 });
 
