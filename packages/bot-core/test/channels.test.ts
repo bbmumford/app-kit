@@ -105,6 +105,48 @@ describe('teams channel', () => {
     expect(t.connector.sent.length).toBe(sent);
   });
 
+  it('routes: only the chats the agent is in; "*" is every shared chat; a card\'s later versions go where it was first posted, even after the route changes', async () => {
+    let routes: Record<string, string[]> = { changes: ['19:changes@thread.v2', '19:gone@thread.v2'], everyone: ['*'] };
+    const t = teams();
+    const ch = createTeamsChannel({ connection: 'teams', appIds: [BOT_APP], verifier: createBotFrameworkVerifier({ appIds: [BOT_APP], tenants: [TEST_TENANT], keys: t.issuer.keys }),
+      connector: t.connector, conversations: t.conversations, claims: memoryClaimStore(), posts: memoryStore(), agent: fakeAgent().agent, render: { universalActions: true, theme: { productName: 'Helper' } },
+      routes: () => routes, telemetry: memoryTelemetry() });
+    for (const conversation of ['19:changes@thread.v2', '19:alerts@thread.v2']) await ch.http({ headers: { authorization: `Bearer ${botToken(t.issuer, activity({ text: 'x', kind: 'groupChat', conversation, mention: true }))}` }, body: activity({ text: 'x', kind: 'groupChat', conversation, mention: true }) }).catch(() => null);
+    const regs = await t.conversations.shared();
+    if (regs.length < 2) for (const conversation of ['19:changes@thread.v2', '19:alerts@thread.v2']) await t.conversations.upsert({ conversationId: conversation, teamsKind: 'groupChat', tenantId: TEST_TENANT, serviceUrl: 'https://smba.trafficmanager.net/test/', botId: `28:${BOT_APP}` });
+    expect((await ch.proactive.toRoute('changes', { text: 'x' }, { onceKey: 'r1' })).map(r => r.ok ? r.conversationId : 'failed')).toEqual(['19:changes@thread.v2']);
+    expect((await ch.proactive.toRoute('everyone', { text: 'x' }, { onceKey: 'r2' })).map(r => r.ok ? r.conversationId : 'failed').sort()).toEqual(['19:alerts@thread.v2', '19:changes@thread.v2']);
+    const notices = createNoticeService({ proactive: ch.proactive, store: memoryStore(), telemetry: memoryTelemetry() });
+    const card: CardModel = { kind: 'notice', tone: 'change', title: 'CH-9', facts: [] };
+    await notices.publish({ id: 'change:9', version: 1, card, to: { route: 'changes' } });
+    routes = { changes: ['19:alerts@thread.v2'], everyone: ['*'] };                // the route moves after the card was posted
+    await notices.publish({ id: 'change:9', version: 2, card: { ...card, title: 'CH-9 (moved)' }, to: { route: 'changes' } });
+    expect(t.connector.updated.at(-1)).toMatchObject({ conversationId: '19:changes@thread.v2' });
+  });
+
+  it('a press by someone with no 1:1 chat on record: the note about it goes nowhere, never the shared chat', async () => {
+    const t = teams();
+    await t.post(activity({ text: 'help', kind: 'groupChat', conversation: '19:group@thread.v2', mention: true }));
+    const sent = t.connector.sent.length;
+    await t.post(activity({ invoke: 'adaptiveCard/action', from: 'person-0009', kind: 'groupChat', conversation: '19:group@thread.v2', value: { action: { verb: 'plan.run', data: { plan: 'p1', step: 0 } } } }));
+    expect(t.connector.sent.length).toBe(sent);
+  });
+
+  it('a welcome that failed to send is tried again on the next event; with no claim store answering, it stays silent', async () => {
+    const t = teams();
+    t.connector.failNext(500);
+    await t.post(activity({ type: 'conversationUpdate', membersAdded: [`28:${BOT_APP}`], kind: 'groupChat', conversation: '19:new@thread.v2' }));
+    await t.post(activity({ type: 'conversationUpdate', membersAdded: [`28:${BOT_APP}`], kind: 'groupChat', conversation: '19:new@thread.v2' }));
+    expect(t.connector.sent.filter(s => s.conversationId === '19:new@thread.v2').map(s => s.activity.text)).toEqual(['Hello, I can help.']);
+    const broken = { ...memoryClaimStore(), claim: async () => { throw new Error('store down'); } };
+    const ch = createTeamsChannel({ connection: 'teams', appIds: [BOT_APP], verifier: createBotFrameworkVerifier({ appIds: [BOT_APP], tenants: [TEST_TENANT], keys: t.issuer.keys }),
+      connector: t.connector, conversations: t.conversations, claims: broken, posts: memoryStore(), agent: fakeAgent().agent, render: { universalActions: true, theme: { productName: 'Helper' } },
+      welcome: () => 'Hello, I can help.', routes: () => ({}), telemetry: memoryTelemetry() });
+    const a = activity({ type: 'conversationUpdate', membersAdded: [`28:${BOT_APP}`], kind: 'groupChat', conversation: '19:other@thread.v2', id: undefined });
+    await ch.http({ headers: { authorization: `Bearer ${botToken(t.issuer, a)}` }, body: { ...a, id: undefined } }).catch(() => null);
+    expect(t.connector.sent.some(s => s.conversationId === '19:other@thread.v2')).toBe(false);
+  });
+
   it('a form button opens a one-step plan through the agent, with only the typed values', async () => {
     const t = teams();
     const quick: { offer: string; values: Record<string, string> }[] = [];

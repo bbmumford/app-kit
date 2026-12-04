@@ -184,9 +184,19 @@ export function verifierContract(t: TestRunner, make: (issuer: FakeIssuer) => In
       ['unknown_kid', () => issuer.sign({ iss: 'https://api.botframework.com', aud: BOT_APP, serviceurl: a.serviceUrl }, { kid: 'other' })],
       ['service_url', () => botToken(issuer, a, { serviceurl: 'https://smba.trafficmanager.net/other/' })],
       ['tenant', () => botToken(issuer, a), { ...a, conversation: { ...(a.conversation as object), tenantId: 'other-tenant' }, channelData: { tenant: { id: 'other-tenant' } } }],
-      ['channel', () => botToken(issuer, a), { ...a, channelId: 'webchat' }]
+      ['channel', () => botToken(issuer, a), { ...a, channelId: 'webchat' }],
+      ['not_yet_valid', () => botToken(issuer, a, { nbf: Math.floor(Date.now() / 1000) + 3600 })],
+      ['issuer', () => issuer.sign({ iss: 'https://issuer.example.test/', aud: BOT_APP, serviceurl: a.serviceUrl })],
+      ['audience', () => botToken(issuer, a, { aud: 'another-app' })],
+      ['audience', () => botToken(issuer, a, { aud: [BOT_APP, 'another-app'] })],
+      ['service_url', () => botToken(issuer, a, { serviceurl: undefined })],
+      ['bad_signature', () => { const tok = botToken(issuer, a); const [h, p] = tok.split('.'); return `${h}.${Buffer.from(JSON.stringify({ ...JSON.parse(Buffer.from(p!, 'base64url').toString()), aud: BOT_APP, extra: 1 })).toString('base64url')}.${tok.split('.')[2]}`; }]
     ];
     for (const [reason, tok, act] of cases) t.it(`refuses ${reason}`, async () => t.expect(await check(tok(), act ?? a)).toMatchObject({ ok: false, reason }));
+    t.it('accepts a token that expired within the clock skew, and a service address that differs only by a trailing slash', async () => {
+      t.expect(await check(botToken(issuer, a, { exp: Math.floor(Date.now() / 1000) - 60 }))).toMatchObject({ ok: true });
+      t.expect(await check(botToken(issuer, a, { serviceurl: String(a.serviceUrl).replace(/\/$/, '') }))).toMatchObject({ ok: true });
+    });
     t.it('names a rewritten Authorization header', async () => {
       const token = issuer.sign({ iss: 'https://sts.windows.net/proxy/', aud: 'proxy-app', serviceurl: a.serviceUrl });
       t.expect(await check(token)).toMatchObject({ ok: false, reason: 'authorization_rewritten' });

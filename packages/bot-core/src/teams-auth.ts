@@ -55,11 +55,14 @@ export function createBotFrameworkVerifier(o: VerifierOptions): InboundAuthentic
         const rewritten = p && !issuers.has(String(p.iss ?? '')) && !o.appIds.includes(String(p.aud ?? ''));
         return { ok: false, status: 401, reason: (v.reason === 'issuer' || v.reason === 'audience' || v.reason === 'unknown_kid') && rewritten ? 'authorization_rewritten' : v.reason };
       }
+      // a token for several audiences is refused even when this bot is one of them
+      if (Array.isArray(v.claims.aud) && (v.claims.aud.length !== 1 || !o.appIds.includes(String(v.claims.aud[0])))) return { ok: false, status: 401, reason: 'audience' };
       const channel = String(activity.channelId ?? '');
       if (!channels.includes(channel)) return { ok: false, status: 403, reason: 'channel' };
       if (v.claims.iss === BOT_FRAMEWORK_ISSUER && Array.isArray(v.jwk.endorsements) && !v.jwk.endorsements.includes(channel)) return { ok: false, status: 403, reason: 'endorsement' };
       const su = String(activity.serviceUrl ?? '');
-      if (v.claims.iss === BOT_FRAMEWORK_ISSUER && String(v.claims.serviceurl ?? '') !== su) return { ok: false, status: 403, reason: 'service_url' };
+      const bare = (u: string) => u.replace(/\/+$/, '');                    // a trailing slash is no difference
+      if (v.claims.iss === BOT_FRAMEWORK_ISSUER && (!v.claims.serviceurl || bare(String(v.claims.serviceurl)) !== bare(su))) return { ok: false, status: 403, reason: 'service_url' };
       if (!hostAllowed(su, o.serviceUrlHosts ?? DEFAULT_SERVICE_HOSTS)) return { ok: false, status: 403, reason: 'service_url' };
       const tenant = String(activity.conversation?.tenantId ?? activity.channelData?.tenant?.id ?? '').toLowerCase();
       if (!tenants.includes(tenant)) return { ok: false, status: 403, reason: 'tenant' };
