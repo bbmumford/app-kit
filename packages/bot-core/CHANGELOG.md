@@ -1,5 +1,9 @@
 # @bbmumford/bot-core
 
+## 0.5.0
+
+- Added: `createMcpServeChannel` takes the client policy (`clients`) and, for clients that confirm in the app, `approvals`, `approveUrl` and `audit`. Without a trusted host or an approval store, MCP clients may ask the agent but not run a plan step.
+
 ## 0.4.0
 
 - Added: a card button whose handler fails gives the presser a reference in their own 1:1 chat (`friendlyMessage('internal', id)`), never the error, and logs the error (`teams.action`) with the id the activity was accepted with.

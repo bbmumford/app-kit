@@ -1,5 +1,14 @@
 # @bbmumford/mcp
 
+## 0.5.0
+
+- Added: only a person confirms. A client's receipt counts only once its person approved the confirmation in the app (`confirmMode: "web"`, the default) or when the client is listed as a trusted host that collects the person's own press (`confirmMode: "token"`, audited per run as `mcp.confirmed`). A call before the approval is refused with `confirm_by_person`; nothing runs and the receipt stays good.
+- Added: the client policy (`McpServerOptions.clients`, the hub's shape): `mode` open or allowlist, and per client app id `enabled`, `maxTier` (0 reads, 1 changes without confirmation, 2 consequential) and `confirmMode`. `clientPolicyProblems`, `viaOf` and `tierOf` read it. An unlisted client on an allow-list, or a disabled one, gets 403 `client_not_allowed`; tools above a client's tier are hidden and refused.
+- Added: `approvalStore` (pend, show, decide with the typed words, approved) for the app's approval page, and `ServeOptions.approveUrl`, which the first call hands to the client. A server with no approval store offers in-app clients no consequential tools.
+- Added: `receiptIdOf` and `sameWords`, as in the hub.
+- Changed: `Authenticated` carries the calling `client` (the token's azp / appid); `McpHandlers` receive the client's place in the policy (`via`).
+- Changed: `mcpToolSource` sends the typed words only to a server whose tool takes them (the hub checks them on its own page).
+
 ## 0.4.0
 
 - Released with the kit; no changes in this package.

@@ -1,5 +1,9 @@
 # @bbmumford/core
 
+## 0.5.0
+
+- Changed: the `principal` format names a published definition acting on its own grants as `def:<kind>/<key>@<version>` (was `flow:<key>@<version>`), as in the hub.
+
 ## 0.4.0
 
 - Released with the kit; no changes in this package.

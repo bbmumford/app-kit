@@ -1,5 +1,9 @@
 # @bbmumford/bot-contracts
 
+## 0.5.0
+
+- Added: the refusal code `confirm_by_person`.
+
 ## 0.4.0
 
 - Added: `ToolSpec.private` (see assistant-engine).

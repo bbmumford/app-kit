@@ -1,5 +1,10 @@
 # @bbmumford/assistant-engine
 
+## 0.5.0
+
+- Added: `CapabilityPort.approve(receipt, person, typed)`, as in the hub: the press approves the receipt as the person before it counts; a refused approval runs nothing.
+- Added: a step whose app answers `confirm_by_person` stays open with its receipt (no `[FAILED …]` line), and the card says where to approve it before pressing again.
+
 ## 0.4.0
 
 - Added: private tools (`ToolSpec.private`). Asked for in a shared chat, the plan card goes only to the person's own 1:1 chat with the agent, and the shared chat sees only the record it changes. `AgentOptions.reachPrivately(turn)` says whether the person has a 1:1 chat; when they have none, nothing is drafted and the model is told why.
