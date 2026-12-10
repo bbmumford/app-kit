@@ -104,6 +104,12 @@ describe('validate: annotations and parameters', () => {
 });
 
 describe('schema checks at registration', () => {
+  it('principals: a person, group or app by id, a role, an e-mail, or a published definition on its own grants', () => {
+    const p: JsonSchema = { type: 'string', format: 'principal' };
+    for (const ok of ['user:0f0f0f0f-1111-4222-8333-444444444444', 'role:technician', 'email:pat@example.test', 'def:flow/new-starter@3']) expect(validate(p, ok).ok).toBe(true);
+    for (const bad of ['flow:new-starter@3', 'def:flow/new-starter', 'def:flow@3', 'user:pat']) expect(validate(p, bad).ok).toBe(false);
+  });
+
   it('unknown formats and unsafe patterns are schema problems', () => {
     expect(schemaProblems({ type: 'object', properties: { a: { type: 'string', format: 'colour' }, b: { type: 'string', pattern: '(a+)+$' } } }, regexProblem).length).toBe(2);
   });

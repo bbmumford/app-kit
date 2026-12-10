@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { Caller, EntraObjectId, TenantId } from '@bbmumford/bot-contracts';
-import { createHttpClient, memoryClaimStore, type FetchLike } from '@bbmumford/core';
+import { createHttpClient, memoryClaimStore, memoryStore, type AuditEntry, type FetchLike } from '@bbmumford/core';
 import {
-  createMcpServer, createReceipts, createToolSource, fromMcpTool, mcpToolSource, outcome, serveToolSources, toMcpTool, ToolRefusal,
-  type McpServer
+  approvalStore, clientPolicyProblems, createMcpServer, createReceipts, createToolSource, fromMcpTool, mcpToolSource, outcome, receiptIdOf, serveToolSources,
+  textResult, tierOf, toMcpTool, ToolRefusal, viaOf, type McpClientPolicy, type McpHandlers, type McpServer, type McpTool, type PendingConfirmation
 } from '../src/index.js';
 
 const person = (oid: string): Caller => ({
@@ -38,16 +38,26 @@ function desk() {
   return { tickets, source };
 }
 
-function serverFor(handlers: ReturnType<typeof serveToolSources>, sessions = true): McpServer {
+/** The calling client app: the agent that exchanged the person's token. */
+const AGENT_APP = '0f0f0f0f-1111-4222-8333-444444444444';
+const HOST: McpClientPolicy = { mode: 'allowlist', clients: { [AGENT_APP]: { name: 'Helper agent', enabled: true, confirmMode: 'token' } } };
+
+function serverFor(handlers: McpHandlers, o: { sessions?: boolean; clients?: McpClientPolicy } = {}): McpServer {
   return createMcpServer({
     name: 'desk', version: '1.0.0', resource: 'https://desk.example.test/mcp', authorizationServers: ['https://login.example.test/t/v2.0'], allowedOrigins: [],
-    ...(sessions ? { sessionKey: async () => new Uint8Array(32).fill(3) } : {}),
+    ...(o.sessions !== false ? { sessionKey: async () => new Uint8Array(32).fill(3) } : {}),
     async authenticate(h) {
       const m = /^Bearer obo:token-of-(.+)$/.exec(h.authorization ?? '');
-      return m ? { ok: true, caller: person(m[1]!) } : { ok: false, status: 401, reason: 'no_token' };
+      return m ? { ok: true, caller: person(m[1]!), client: h['x-client'] ?? AGENT_APP } : { ok: false, status: 401, reason: 'no_token' };
     },
-    handlers
+    handlers, ...(o.clients ? { clients: o.clients } : {})
   });
+}
+
+function remoteFor(server: McpServer) {
+  const http = createHttpClient({ allowHosts: ['desk.example.test'], fetch: wire(server) });
+  return mcpToolSource({ key: 'desk-mcp', url: 'https://desk.example.test/mcp', scope: 'api://desk/mcp.access', http,
+    clientInfo: { name: 'agent', version: '1' }, obo: { exchange: async (t, scope) => { expect(scope).toBe('api://desk/mcp.access'); return `obo:${t}`; } } });
 }
 
 function wire(server: McpServer): FetchLike {
@@ -73,12 +83,11 @@ describe('tool specs ↔ MCP tools', () => {
 });
 
 describe('server and client', () => {
-  it('a round trip as the person: read, a confirmed write with read-back, and receipts that work once', async () => {
+  it('a round trip as the person through a trusted host: read, a confirmed write with read-back, and receipts that work once', async () => {
     const { tickets, source } = desk();
-    const server = serverFor(serveToolSources([source]));
-    const http = createHttpClient({ allowHosts: ['desk.example.test'], fetch: wire(server) });
-    const remote = mcpToolSource({ key: 'desk-mcp', url: 'https://desk.example.test/mcp', scope: 'api://desk/mcp.access', http,
-      clientInfo: { name: 'agent', version: '1' }, obo: { exchange: async (t, scope) => { expect(scope).toBe('api://desk/mcp.access'); return `obo:${t}`; } } });
+    const audit: AuditEntry[] = [];
+    const server = serverFor(serveToolSources([source], { audit: { write: async e => { audit.push(e); } } }), { clients: HOST });
+    const remote = remoteFor(server);
     const alice = person('alice');
     expect((await remote.list(alice)).map(t => t.name)).toEqual(['get_ticket', 'add_note', 'close_ticket', 'delete_ticket']);
     expect(await remote.call('get_ticket', { id: '1' }, { caller: alice })).toMatchObject({ ok: true, output: { id: '1', status: 'Open' } });
@@ -98,6 +107,7 @@ describe('server and client', () => {
     expect(await remote.call('close_ticket', { id: '1' }, { caller: alice, receipt })).toMatchObject({ ok: true, acted: true });
     expect(tickets.get('1')!.status).toBe('Closed');
     expect(await remote.call('close_ticket', { id: '1' }, { caller: alice, receipt })).toMatchObject({ ok: false, refused: { code: 'receipt_invalid' } });
+    expect(audit).toEqual([expect.objectContaining({ who: 'user:alice', via: `app:${AGENT_APP}`, op: 'mcp.confirmed', target: 'close_ticket', rule: 'trusted-host' })]);
   });
 
   it('typed confirmation needs the exact words', async () => {
@@ -113,7 +123,7 @@ describe('server and client', () => {
 
   it('refuses without a token (with resource metadata), a foreign origin, and an unknown session', async () => {
     const { source } = desk();
-    const server = serverFor(serveToolSources([source]));
+    const server = serverFor(serveToolSources([source]), { clients: HOST });
     const r = await server.http({ method: 'POST', headers: {}, body: { jsonrpc: '2.0', id: 1, method: 'tools/list' } });
     expect(r.status).toBe(401);
     expect(r.headers?.['www-authenticate']).toContain('/.well-known/oauth-protected-resource');
@@ -130,5 +140,132 @@ describe('server and client', () => {
     const bad = await h.callTool(person('a'), 'add_note', { id: '1', text: 'x'.repeat(600) }, {});
     expect(bad.isError).toBe(true);
     expect(bad.content[0]!.text).toContain('Invalid arguments');
+  });
+});
+
+describe('only a person confirms: the client policy', () => {
+  const OTHER_APP = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+
+  it('reads a client policy: problems, the allow-list, disabled entries, defaults and tiers', () => {
+    expect(clientPolicyProblems(HOST)).toEqual([]);
+    expect(clientPolicyProblems({ mode: 'all', clients: { 'not-an-id': { name: '', enabled: 'yes', maxTier: 3, confirmMode: 'press' } } })).toEqual([
+      'mode must be open or allowlist', 'clients.not-an-id: the key must be a client app id', 'clients.not-an-id.name must be 1-100 characters',
+      'clients.not-an-id.enabled must be true or false', 'clients.not-an-id.maxTier must be 0, 1 or 2', 'clients.not-an-id.confirmMode must be token or web'
+    ]);
+    expect(viaOf(HOST, AGENT_APP.toUpperCase())).toEqual({ client: AGENT_APP, name: 'Helper agent', maxTier: 2, confirmMode: 'token' });
+    expect(viaOf(HOST, OTHER_APP)).toBe('refused');
+    expect(viaOf({ mode: 'open', clients: { [AGENT_APP]: { name: 'Helper agent', enabled: false } } }, AGENT_APP)).toBe('refused');
+    expect(viaOf(undefined, undefined)).toEqual({ client: null, name: null, maxTier: 2, confirmMode: 'web' });
+    expect(viaOf({ mode: 'open', clients: {}, confirmMode: 'token' }, OTHER_APP)).toMatchObject({ client: OTHER_APP, confirmMode: 'token' });
+    const { source } = desk();
+    expect(source.tools.map(t => [t.name, tierOf(t)])).toEqual([['get_ticket', 0], ['add_note', 1], ['close_ticket', 2], ['delete_ticket', 2]]);
+    expect(receiptIdOf(`rc_abcdefgh12.1893456000.${'x'.repeat(43)}`)).toBe('rc_abcdefgh12');
+    expect(receiptIdOf('rc_abcdefgh12')).toBe('rc_abcdefgh12');
+    expect(receiptIdOf('confirm me')).toBeNull();
+  });
+
+  it('refuses an unlisted client, and a client capped at changes never sees or runs a consequential tool', async () => {
+    const { source, tickets } = desk();
+    const server = serverFor(serveToolSources([source]), { clients: { mode: 'allowlist', clients: { [AGENT_APP]: { name: 'Helper agent', enabled: true, maxTier: 1, confirmMode: 'token' } } } });
+    const other = await server.http({ method: 'POST', headers: { authorization: 'Bearer obo:token-of-alice', 'x-client': OTHER_APP }, body: { jsonrpc: '2.0', id: 1, method: 'initialize', params: {} } });
+    expect(other).toMatchObject({ status: 403, body: { error: 'client_not_allowed' } });
+    expect((await remoteFor(server).list(person('alice'))).map(t => t.name)).toEqual(['get_ticket', 'add_note']);
+    const capped = await serveToolSources([source]).callTool(person('alice'), 'close_ticket', { id: '1' }, { via: { client: AGENT_APP, name: 'Helper agent', maxTier: 1, confirmMode: 'token' } });
+    expect(capped).toMatchObject({ isError: true, structuredContent: { refused: { code: 'not_permitted' } } });
+    expect(tickets.get('1')!.status).toBe('Open');
+  });
+
+  it('a client that confirms in the app gets no consequential tool when the app keeps no approvals', async () => {
+    const { source, tickets } = desk();
+    const h = serveToolSources([source]);
+    expect((await h.listTools(person('alice'))).map(t => t.name)).toEqual(['get_ticket', 'add_note']);
+    expect((await h.callTool(person('alice'), 'close_ticket', { id: '1' }, {})).structuredContent).toMatchObject({ refused: { code: 'not_permitted' } });
+    expect(tickets.get('1')!.status).toBe('Open');
+  });
+
+  it('the person approves in the app: the client gets the link, its token counts only after their press, and once', async () => {
+    const { source, tickets } = desk();
+    const approvals = approvalStore(memoryStore<PendingConfirmation>());
+    const audit: AuditEntry[] = [];
+    const server = serverFor(serveToolSources([source], { approvals, approveUrl: id => `https://desk.example.test/approve/${id}`, audit: { write: async e => { audit.push(e); } } }),
+      { clients: { mode: 'open', clients: {} } });
+    const remote = remoteFor(server);
+    const alice = person('alice');
+    const p = await remote.prepare('close_ticket', { id: '1' }, { caller: alice });
+    expect(p).toMatchObject({ needs: 'confirm', card: { summary: 'Close ticket 1' }, openUrl: expect.stringMatching(/^https:\/\/desk\.example\.test\/approve\/rc_/) });
+    const receipt = (p as { receipt: string }).receipt;
+    const id = receiptIdOf(receipt)!;
+
+    // Before the press: refused, nothing ran, and the receipt is still good.
+    expect(await remote.call('close_ticket', { id: '1' }, { caller: alice, receipt })).toMatchObject({ ok: false, refused: { code: 'confirm_by_person' } });
+    expect(tickets.get('1')!.status).toBe('Open');
+
+    // Only that person sees and decides it; a retried press is fine.
+    expect(await approvals.show(id, 'user:mallory')).toBeNull();
+    expect(await approvals.decide(id, 'user:mallory', { approve: true })).toBe(false);
+    expect(await approvals.show(receipt, 'user:alice')).toMatchObject({ summary: 'Close ticket 1', client: AGENT_APP, state: 'pending' });
+    expect(await approvals.decide(id, 'user:alice', { approve: true })).toBe(true);
+    expect(await approvals.decide(id, 'user:alice', { approve: true })).toBe(true);
+
+    expect(await remote.call('close_ticket', { id: '1' }, { caller: alice, receipt })).toMatchObject({ ok: true, acted: true });
+    expect(tickets.get('1')!.status).toBe('Closed');
+    expect(await remote.call('close_ticket', { id: '1' }, { caller: alice, receipt })).toMatchObject({ ok: false, refused: { code: 'receipt_invalid' } });
+    expect(audit).toEqual([expect.objectContaining({ who: 'user:alice', via: `app:${AGENT_APP}`, op: 'mcp.confirmed', target: 'close_ticket', rule: 'approved-in-app' })]);
+  });
+
+  it('a declined confirmation never runs; a typed one is approved with the words, and the run carries them', async () => {
+    const { source, tickets } = desk();
+    const approvals = approvalStore(memoryStore<PendingConfirmation>());
+    const h = serveToolSources([source], { approvals });
+    const alice = person('alice');
+
+    const close = await h.callTool(alice, 'close_ticket', { id: '1' }, {});
+    const closeToken = String(close.structuredContent!.confirmationToken);
+    expect(close.structuredContent).not.toHaveProperty('approveUrl');                 // no page configured
+    expect(await approvals.decide(closeToken, 'user:alice', { approve: false })).toBe(true);
+    expect(await approvals.decide(closeToken, 'user:alice', { approve: true })).toBe(false);
+    expect((await h.callTool(alice, 'close_ticket', { id: '1', confirmationToken: closeToken }, {})).structuredContent).toMatchObject({ refused: { code: 'confirm_by_person' } });
+    expect(tickets.get('1')!.status).toBe('Open');
+
+    const del = await h.callTool(alice, 'delete_ticket', { id: '1' }, {});
+    expect(del.structuredContent).toMatchObject({ status: 'confirmation_required', phrase: 'delete 1' });
+    const token = String(del.structuredContent!.confirmationToken);
+    expect(await approvals.decide(token, 'user:alice', { approve: true, typed: 'delete' })).toBe(false);
+    expect(await approvals.decide(token, 'user:alice', { approve: true, typed: ' Delete 1 ' })).toBe(true);
+    expect((await h.callTool(alice, 'delete_ticket', { id: '1', confirmationToken: token, confirmationPhrase: 'other words' }, {})).isError).toBeFalsy();
+    expect(tickets.has('1')).toBe(false);
+
+    // No person, no approval: an agent's own call is refused before any card.
+    expect((await h.callTool({ ...alice, person: null }, 'close_ticket', { id: '2' }, {})).structuredContent).toMatchObject({ refused: { code: 'confirm_by_person' } });
+  });
+
+  it('speaks to a server shaped like the hub today: no risk metadata, an approval link, no typed-words argument', async () => {
+    const calls: Record<string, unknown>[] = [];
+    const hubTool: McpTool = {
+      name: 'record_close', title: 'Close a record', description: 'Close a record.',
+      inputSchema: { type: 'object', additionalProperties: false, required: ['id'], properties: { id: { type: 'string' }, confirmationToken: { type: 'string', maxLength: 512 } } },
+      annotations: { title: 'Close a record', readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false }
+    };
+    const token = `rc_hubhubhub1.1893456000.${'h'.repeat(43)}`;
+    const handlers: McpHandlers = {
+      async listTools() { return [hubTool]; },
+      async callTool(_c, _name, args) {
+        calls.push(args);
+        if (!args.confirmationToken) {
+          return textResult('CONFIRMATION REQUIRED: Close a record', { status: 'confirmation_required', confirmationId: 'rc_hubhubhub1', expiresAt: '2030-01-01T00:00:00.000Z',
+            summary: 'Close record R-1', confirmationToken: token, phrase: 'R-1', approveUrl: 'https://hub.example.test/assist?confirm=rc_hubhubhub1' });
+        }
+        // The hub's refusal before the person's approval is text only (no structured code).
+        return textResult('Not done: that confirmation hasn’t been approved in the app yet (or was already used, expired, or is for different details).', undefined, true);
+      }
+    };
+    const remote = remoteFor(serverFor(handlers));
+    const alice = person('alice');
+    expect((await remote.list(alice))[0]).toMatchObject({ name: 'record_close', risk: 'destructive' });     // no _meta: counted destructive
+    expect(await remote.prepare('record_close', { id: 'R-1' }, { caller: alice })).toMatchObject({
+      needs: 'typed', phrase: 'R-1', receipt: token, openUrl: 'https://hub.example.test/assist?confirm=rc_hubhubhub1' });
+    const r = await remote.call('record_close', { id: 'R-1' }, { caller: alice, receipt: token, typed: 'R-1' });
+    expect(calls.at(-1)).toEqual({ id: 'R-1', confirmationToken: token });                               // the words aren't sent
+    expect(r).toMatchObject({ ok: false, error: expect.stringMatching(/hasn’t been approved in the app yet/) });
   });
 });

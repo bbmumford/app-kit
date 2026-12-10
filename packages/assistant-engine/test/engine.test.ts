@@ -18,7 +18,7 @@ const CAPS: Record<string, { title: string; risk: 'read' | 'internal' | 'destruc
   'tool-loan.find': { title: 'Find loans', risk: 'read', confirm: 'none' }
 };
 
-function harness(o: { cardFor?: (id: string, input: Record<string, unknown>) => StepCard; refuse?: string; invoke?: (id: string, input: unknown, receipt?: string, typed?: string) => ToolResult | Promise<ToolResult>; verify?: (id: string) => { ok: boolean; evidence: string } | null; shadow?: string } = {}) {
+function harness(o: { cardFor?: (id: string, input: Record<string, unknown>) => StepCard; refuse?: string; invoke?: (id: string, input: unknown, receipt?: string, typed?: string) => ToolResult | Promise<ToolResult>; verify?: (id: string) => { ok: boolean; evidence: string } | null; shadow?: string; approve?: (receipt: string, person: string, typed?: string) => boolean } = {}) {
   const plans = new Map<string, Plan>(), locks = new Set<string>(), memory: string[] = [], calls: { id: string; key: string; receipt?: string; typed?: string }[] = [];
   let now = T0, ids = 0, receipts = 0;
   const store: PlanStore = {
@@ -41,6 +41,7 @@ function harness(o: { cardFor?: (id: string, input: Record<string, unknown>) => 
       return o.invoke ? o.invoke(id, input, x.receipt, x.typed) : { ok: true, acted: true, output: { id: 'e_loan1' } };
     },
     ...(o.verify ? { verify: async (id: string) => o.verify!(id) } : {}),
+    ...(o.approve ? { approve: async (receipt: string, person: string, typed?: string) => o.approve!(receipt, person, typed) } : {}),
     target: (_id, input) => ((input as { loan?: string }).loan ? `tool-loan:${(input as { loan: string }).loan}` : null)
   };
   const env: EngineEnv = { store, caps, now: () => now, newId: () => `p${++ids}`, ttlHours: 24, staleMinutes: 10, memory: async l => { memory.push(l); }, metric: () => undefined };
@@ -156,6 +157,46 @@ describe('the engine on tools', () => {
     expect(String(data)).toMatch(/in trial/);
     expect((await runStep(h.env, turn(), { planId: plan!.id, index: 0 })).note).toMatch(/in trial/);
     expect(h.calls).toEqual([]);
+  });
+});
+
+describe('only a person confirms', () => {
+  it('the press approves the receipt as the person before it counts; a refused approval runs nothing', async () => {
+    const approvals: [string, string, string | undefined][] = [];
+    let accept = false;
+    const h = harness({ approve: (receipt, person, typed) => { approvals.push([receipt, person, typed]); return accept; } });
+    const { plan } = await propose(h.env, turn(), [{ capability: 'tool-loan.close', input: { loan: 'L1' } }]);
+    expect((await runStep(h.env, turn(), { planId: plan!.id, index: 0 })).note).toBe('That confirmation is no longer waiting: press again.');
+    expect(h.calls).toEqual([]);
+    expect(approvals).toEqual([['r1', 'user:ana', undefined]]);
+    accept = true;
+    expect((await runStep(h.env, turn(), { planId: plan!.id, index: 0 })).ran).toBe(true);   // a fresh receipt, approved
+    expect(approvals.at(-1)).toEqual(['r2', 'user:ana', undefined]);
+    expect(h.calls).toEqual([{ id: 'tool-loan.close', key: lockKey(plan!.id, 0, 1), receipt: 'r2' }]);
+  });
+
+  it('a typed confirmation approves with the words the person typed', async () => {
+    const h = harness({ approve: (_r, _p, typed) => typed === 'K-7' });
+    const { plan } = await propose(h.env, turn(), [{ capability: 'kit.retire', input: { kit: 'K-7' } }]);
+    await runStep(h.env, turn(), { planId: plan!.id, index: 0, typed: 'K-7' });
+    expect(h.calls[0]).toMatchObject({ receipt: 'r1', typed: 'K-7' });
+  });
+
+  it('an app waiting for the person\'s approval in its own page: nothing ran, the step stays open with its receipt', async () => {
+    let approved = false;
+    const h = harness({
+      cardFor: () => ({ summary: 'Close loan L1', lines: ['Approve it in the app first: https://app.example.test/approve/rc_1'] }),
+      invoke: () => (approved ? { ok: true, acted: true } : { ok: false, refused: { code: 'confirm_by_person', reason: 'That confirmation hasn’t been approved in the app yet.' } })
+    });
+    const { plan } = await propose(h.env, turn(), [{ capability: 'tool-loan.close', input: { loan: 'L1' } }]);
+    const r = await runStep(h.env, turn(), { planId: plan!.id, index: 0 });
+    expect(r.note).toBe('Nothing ran yet: that confirmation hasn’t been approved in the app yet. Approve it at https://app.example.test/approve/rc_1, then press again.');
+    expect(h.plans.get(plan!.id)?.steps[0]).toMatchObject({ state: 'proposed', receipt: 'r1', startedAt: null });
+    expect(h.memory.some(l => l.startsWith('[FAILED'))).toBe(false);
+    approved = true;
+    expect((await runStep(h.env, turn(), { planId: plan!.id, index: 0 })).ran).toBe(true);
+    expect(h.calls.map(c => [c.receipt, c.key])).toEqual([['r1', lockKey(plan!.id, 0, 1)], ['r1', lockKey(plan!.id, 0, 2)]]);
+    expect(h.plans.get(plan!.id)?.state).toBe('done');
   });
 });
 

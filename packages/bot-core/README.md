@@ -14,7 +14,7 @@ The channels. Each turns its event into the same neutral turn for the engine.
   - the Bot Connector client is thin, with no SDK.
 - **Web chat** (`createWebChannel`): the host app's on-behalf-of token for the agent's chat scope is checked the one way and becomes the person's assertion. Replies stream as NDJSON (cards as the web view model), and step-up claims go back to the browser.
 - **E-mail** (`createMailChannel`): answers by mail. A sender's address is not proof, so a proposed change comes back only as a link to confirm in an authenticated channel.
-- **MCP** (`createMcpServeChannel`): the agent as `ask_<agent>` and `run_plan_step`, the latter behind the confirmation protocol.
+- **MCP** (`createMcpServeChannel`): the agent as `ask_<agent>` and `run_plan_step`, the latter behind the confirmation protocol and the client policy (`clients`): a client runs a step only as a trusted host, or after the person approved it in the app (`approvals`, `approveUrl`).
 - **Schedules** (`createScheduler`): once per slot across every instance.
 - **Notices** (`createNoticeService`): one card per id and version, edited or withdrawn in place; a notice can leave out route conversations (`to.exclude`), such as the chat the thing was asked in.
 - **Card buttons that open a plan:** the Teams and web channels pass a `plan.quick` press (the offer id and the form's typed values only) to the agent.

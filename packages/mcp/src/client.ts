@@ -4,7 +4,8 @@
 //   on-behalf-of for the server's scope on every call (the exchange is cached), so the server decides by that person's
 //   rights and names them in its audit, with the agent as the client.
 // - A consequential tool's first call answers with a confirmation (card, expiry, token or an approval page): that is
-//   the write's `prepare`. The second call carries the token: that is the run.
+//   the write's `prepare`. The second call carries the token: that is the run. A server that holds it for the person's
+//   approval in its own app answers `confirm_by_person`: nothing ran, and the same token works once they approve.
 // - Tools the server lists are only offered when the agent's definition allows them (the router's job).
 import type { Caller, Prepared, ToolResult, ToolSource, ToolSpec } from '@bbmumford/bot-contracts';
 import { HttpError, isHttpError, TokenError, type HttpClient, type OnBehalfOf } from '@bbmumford/core';
@@ -184,7 +185,9 @@ export function mcpToolSource(o: McpToolSourceOptions): ToolSource {
     },
     async call(name, input, c): Promise<ToolResult> {
       try {
-        const args = { ...input, ...(c.receipt ? { [CONFIRMATION_ARG]: c.receipt } : {}), ...(c.typed ? { [PHRASE_ARG]: c.typed } : {}) };
+        // The typed words go only to a server whose tool takes them (a kit server); others check them on their own page.
+        const takesPhrase = !!c.typed && !!(await tools(c.caller)).find(x => x.name === name)?.inputSchema?.properties?.[PHRASE_ARG];
+        const args = { ...input, ...(c.receipt ? { [CONFIRMATION_ARG]: c.receipt } : {}), ...(takesPhrase ? { [PHRASE_ARG]: c.typed } : {}) };
         const r = await clientFor(c.caller).client.callTool(name, args, c.idempotencyKey ? { idempotencyKey: c.idempotencyKey } : {});
         const conf = confirmationOf(r);
         if (conf) return { ok: false, refused: { code: 'confirm_required', reason: 'The app asked for a new confirmation.' }, confirm: { needs: 'confirm', receipt: conf.confirmationToken ?? conf.confirmationId, card: { summary: conf.summary }, expiresAt: conf.expiresAt } };

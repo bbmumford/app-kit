@@ -76,7 +76,8 @@ export function paramName(v: unknown): string | null {
   return keys.length === 1 && keys[0] === '$param' && typeof n === 'string' ? n : null;
 }
 
-const PRINCIPAL = /^(user|group|app):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$|^role:[a-z][a-z0-9-]{1,63}$|^email:[^\s@<>"]{1,64}@[^\s@<>"]{1,255}$|^flow:[a-z][a-z0-9-]{1,63}@[1-9]\d{0,8}$/i;
+/** Who may hold a grant: a person, group or app by object id, a role, an e-mail, or a published definition acting on its own grants (`def:<kind>/<key>@<version>`). */
+const PRINCIPAL = /^(user|group|app):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$|^role:[a-z][a-z0-9-]{1,63}$|^email:[^\s@<>"]{1,64}@[^\s@<>"]{1,255}$|^def:[a-z][a-z0-9-]{1,63}\/[a-z][a-z0-9-]{1,63}@[1-9]\d{0,8}$/i;
 const DEF_REF = /^[a-z][a-z-]{1,31}:[a-z][a-z0-9-]{1,63}(@[1-9]\d{0,8})?$/;
 const REG_REF = /^[a-z][a-z-]{1,31}:[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const tzOk = (s: string) => { try { new Intl.DateTimeFormat('en', { timeZone: s }); return true; } catch { return false; } };

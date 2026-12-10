@@ -53,9 +53,14 @@ export interface ToolEntry extends ToolSpec {
   autonomy: Autonomy;
 }
 
+/**
+ * Why a call didn't run. `confirm_by_person`: the owning app holds the confirmation until the person approves it in
+ * the app (only a person confirms, never a client or a model); nothing ran and the receipt is still good.
+ */
 export type RefusalCode =
   | 'unknown' | 'disabled' | 'no_connection' | 'invalid' | 'code_from_chat' | 'denied' | 'confirm_required'
-  | 'receipt_invalid' | 'typed_mismatch' | 'over_budget' | 'step_up_required' | 'consent_required' | 'not_permitted';
+  | 'receipt_invalid' | 'typed_mismatch' | 'over_budget' | 'step_up_required' | 'consent_required' | 'not_permitted'
+  | 'confirm_by_person';
 
 /** A write's first call: what it needs before it runs. */
 export type Prepared =

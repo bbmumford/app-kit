@@ -6,7 +6,7 @@ import {
   confirmFor, riskOf, type Caller, type CallOptions, type CardModel, type Prepared, type StepCard, type ToolResult, type ToolSource, type ToolSpec, type VerifyResult
 } from '@bbmumford/bot-contracts';
 import { isHttpError, validate } from '@bbmumford/core';
-import type { ReceiptService } from './receipts.js';
+import { sameWords, type ReceiptService } from './receipts.js';
 
 /** Refuse a call with a reason the person may read (and a stable code). */
 export class ToolRefusal extends Error {
@@ -116,7 +116,7 @@ export function createToolSource(o: ToolSourceOptions): ToolSource & { tools: To
         if (!chk.ok) return { ok: false, refused: { code: 'receipt_invalid', reason: chk.reason } };
         if (r.spec.confirm === 'typed') {
           const want = r.t.phrase ? await r.t.phrase(r.value, c.caller) : 'CONFIRM';
-          if (String(c.typed ?? '').trim().toLowerCase() !== want.trim().toLowerCase()) {
+          if (!sameWords(c.typed, want)) {
             return { ok: false, refused: { code: 'typed_mismatch', reason: `Type ${want} exactly to confirm.` } };
           }
         }

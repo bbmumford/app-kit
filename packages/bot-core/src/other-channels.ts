@@ -2,8 +2,10 @@
 // the same neutral turn; the engine never knows which one it came from.
 import type { Caller, CardModel, ConversationId, EntraObjectId, HostAbilities, MailPort, PersonRef, TenantId, TurnContext, TurnOutput } from '@bbmumford/bot-contracts';
 import { toText } from '@bbmumford/bot-cards';
-import { newId, type ClaimStore, type Telemetry } from '@bbmumford/core';
-import { createMcpServer, createToolSource, serveToolSources, type Authenticated, type McpServer, type ReceiptService } from '@bbmumford/mcp';
+import { newId, type AuditSink, type ClaimStore, type Telemetry } from '@bbmumford/core';
+import {
+  createMcpServer, createToolSource, serveToolSources, type ApprovalStore, type Authenticated, type McpClientPolicy, type McpServer, type ReceiptService
+} from '@bbmumford/mcp';
 import type { ChannelAgent, PlanVerb } from './teams.js';
 
 // ---- e-mail ----
@@ -74,6 +76,12 @@ export interface McpServeOptions {
   authenticate(headers: Record<string, string | undefined>): Promise<Authenticated>;
   sessionKey?: () => Promise<Uint8Array>;
   telemetry: Telemetry;
+  /** Which client apps may call and how they confirm a step (data). Absent: any client, confirming in the app. */
+  clients?: McpClientPolicy;
+  /** Steps handed to clients that confirm in the app, for the person to approve there; and that page's address. */
+  approvals?: ApprovalStore;
+  approveUrl?: (confirmationId: string) => string;
+  audit?: AuditSink;
 }
 
 const MCP_HOST: HostAbilities = { confirm: true, stepUp: false, cards: false, stream: false };
@@ -116,7 +124,8 @@ export function createMcpServeChannel(o: McpServeOptions): McpServer {
   });
   return createMcpServer({
     name: o.agentKey, version: '1', resource: o.resource, authorizationServers: o.authorizationServers, allowedOrigins: [], authenticate: o.authenticate,
-    ...(o.sessionKey ? { sessionKey: o.sessionKey } : {}), handlers: serveToolSources([source]), telemetry: o.telemetry,
+    ...(o.sessionKey ? { sessionKey: o.sessionKey } : {}), handlers: serveToolSources([source], { telemetry: o.telemetry, ...(o.approvals ? { approvals: o.approvals } : {}), ...(o.approveUrl ? { approveUrl: o.approveUrl } : {}), ...(o.audit ? { audit: o.audit } : {}) }),
+    telemetry: o.telemetry, ...(o.clients ? { clients: o.clients } : {}),
     instructions: `${o.title} answers as the signed-in person and can only see what they may see.`
   });
 }

@@ -10,6 +10,9 @@
 //   CONFIRM   a tool at `confirm` or `typed` needs the owning app's receipt. The card shows the app's own words. A
 //             receipt lives minutes, a plan hours: a press after the receipt expired prepares again, and runs only
 //             when the fresh confirmation says exactly what the person saw; otherwise the card is refreshed.
+//   PERSON    only a person confirms, never the model: the press is the person's approval, recorded on the receipt
+//             (`approve`, where the port has it) before the receipt can count. An app that waits for the person's
+//             approval in its own page answers `confirm_by_person`: nothing ran, the step stays open with its receipt.
 //   LOCKS     a step runs at most once per ATTEMPT (insert-only `<plan>:s<i>:a<n>`, also the app's idempotency key).
 //   RUNNING   a step is saved as running BEFORE the call. A worker that dies mid-run leaves it running; after
 //             `staleMinutes` it becomes unknown ("may or may not have happened: check, then Retry").
@@ -36,6 +39,8 @@ export interface CapabilityPort {
   invoke(id: string, input: Record<string, unknown>, o: { caller: Caller; idempotencyKey: string; receipt?: string; typed?: string }): Promise<ToolResult>;
   verify?(id: string, input: Record<string, unknown>, output: unknown, o: { caller: Caller }): Promise<VerifyResult | null>;
   target?(id: string, input: Record<string, unknown>): string | null;
+  /** The person pressed the card: approve the receipt as them (false: not theirs, already used, or the words differ). */
+  approve?(receipt: string, person: string, typed?: string): Promise<boolean>;
 }
 
 export interface PlanStore {
@@ -208,9 +213,21 @@ export async function runStep(env: EngineEnv, t: Turn, i: PressInput): Promise<E
   if (s.confirm === 'typed' && s.phrase && String(i.typed ?? '').trim().toLowerCase() !== s.phrase.trim().toLowerCase()) {
     return show(`Type ${s.phrase} exactly to confirm: nothing ran.`);
   }
+  // The person's press is the approval (only a person confirms, never the model): it is recorded on the receipt, with
+  // the typed words checked there, before the receipt can count.
+  if (receipt && env.caps.approve) {
+    const typed = s.confirm === 'typed' ? String(i.typed ?? '') : undefined;
+    if (!(await env.caps.approve(receipt, principalOf(t.caller), typed))) {
+      if (s.confirm === 'typed') return show(`Type ${s.phrase ?? 'the words shown'} exactly to confirm: nothing ran.`);
+      s.receipt = null; s.receiptExpiresAt = null;                         // the next press prepares a fresh one
+      await env.store.save(plan);
+      return show('That confirmation is no longer waiting: press again.');
+    }
+  }
   const attempt = (s.attempt || 0) + 1;
   const key = lockKey(plan.id, i.index, attempt);
   if ((await env.store.lock(plan.id, i.index, attempt, principalOf(t.caller))) === 'held') return show(null, { data: 'attempt already taken' });
+  const before = s.state;
   s.attempt = attempt;
   s.state = 'running'; s.startedAt = stamp(env.now()); s.at = s.startedAt; s.by = t.name; s.error = null; s.evidence = null;
   try { await env.store.save(plan); } catch (e) { s.state = attempt > 1 ? 'failed' : 'proposed'; return show(`Not run: ${(e as Error).message}`); }
@@ -225,6 +242,15 @@ export async function runStep(env: EngineEnv, t: Turn, i: PressInput): Promise<E
     await env.store.save(plan).catch(() => undefined);
     await env.memory(`[UNKNOWN ${s.capability} '${s.card.summary}': ${s.error}]`);
     return show(null);
+  }
+  if (!r.ok && r.refused?.code === 'confirm_by_person') {
+    // Nothing ran: the owning app waits for the person's approval in its own page. The receipt wasn't used: keep it.
+    s.state = before; s.startedAt = null;
+    await env.store.save(plan).catch(() => undefined);
+    env.metric('engine.step', { capability: s.capability, state: 'awaiting-approval', attempt });
+    const link = s.card.lines?.find(l => l.startsWith('Approve it in the app first:'));
+    const why = r.refused.reason.replace(/[.\s]+$/, '');
+    return show(`Nothing ran yet: ${why.charAt(0).toLowerCase()}${why.slice(1)}. ${link ? `${link.replace(/^Approve it in the app first:\s*/, 'Approve it at ')}, then press again.` : 'Approve it in the app, then press again.'}`);
   }
   s.receipt = null; s.receiptExpiresAt = null;                             // a receipt is single use
   if (!r.ok) {

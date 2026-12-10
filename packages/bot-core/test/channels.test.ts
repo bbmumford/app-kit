@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { CardModel, Plan, TurnContext, TurnOutput } from '@bbmumford/bot-contracts';
 import { memoryClaimStore, memoryStore, memoryTelemetry, type DelegatedPerson } from '@bbmumford/core';
-import { createReceipts } from '@bbmumford/mcp';
+import { createReceipts, type McpClientPolicy } from '@bbmumford/mcp';
 import { activity, BOT_APP, botToken, fakeConnector, fakeIssuer, storeContract, TEST_TENANT, verifierContract } from '@bbmumford/bot-testing';
 import {
   createBotFrameworkVerifier, createMailChannel, createMcpServeChannel, createNoticeService, createScheduler, createTeamsChannel, createWebChannel,
@@ -213,12 +213,17 @@ describe('mail, MCP and schedules', () => {
     expect(sent[0]!.text).toContain('To confirm it, open: https://chat.example.test/?plan=p1');
   });
 
-  it('MCP: ask the agent; a plan step runs only after the confirmation round trip', async () => {
+  it('MCP: ask the agent; a plan step runs only after the confirmation round trip, and only through a trusted host', async () => {
     const { agent, seen } = fakeAgent();
     const receipts = createReceipts({ key: async () => new Uint8Array(32).fill(9), claims: memoryClaimStore() });
-    const server = createMcpServeChannel({ agentKey: 'helper', title: 'Helper', agent, receipts, resource: 'https://agent.example.test/mcp', authorizationServers: ['https://login.example.test'], telemetry: memoryTelemetry(),
-      authenticate: async () => ({ ok: true, caller: { person: { tenantId: TEST_TENANT as never, oid: 'person-0001' as never }, agent: 'agent:helper', roles: [], groups: [], channel: 'mcp', conversationId: 'c', correlationId: 'x', assertion: async () => 't' } }) });
-    const rpc = async (method: string, params: Record<string, unknown> = {}) => ((await server.http({ method: 'POST', headers: { authorization: 'Bearer t' }, body: { jsonrpc: '2.0', id: 1, method, params } })).body as { result: Record<string, unknown> }).result;
+    const HOST_APP = '0f0f0f0f-1111-4222-8333-444444444444';
+    const serve = (clients?: McpClientPolicy) => createMcpServeChannel({ agentKey: 'helper', title: 'Helper', agent, receipts, resource: 'https://agent.example.test/mcp', authorizationServers: ['https://login.example.test'], telemetry: memoryTelemetry(),
+      ...(clients ? { clients } : {}),
+      authenticate: async () => ({ ok: true, client: HOST_APP, caller: { person: { tenantId: TEST_TENANT as never, oid: 'person-0001' as never }, agent: 'agent:helper', roles: [], groups: [], channel: 'mcp', conversationId: 'c', correlationId: 'x', assertion: async () => 't' } }) });
+    const rpcOf = (server: ReturnType<typeof serve>) => async (method: string, params: Record<string, unknown> = {}) => ((await server.http({ method: 'POST', headers: { authorization: 'Bearer t' }, body: { jsonrpc: '2.0', id: 1, method, params } })).body as { result: Record<string, unknown> }).result;
+    // A client that confirms in the app, with no approval page: it may ask, never run a step.
+    expect(((await rpcOf(serve())('tools/list')).tools as { name: string }[]).map(x => x.name)).toEqual(['ask_helper']);
+    const rpc = rpcOf(serve({ mode: 'allowlist', clients: { [HOST_APP]: { name: 'Agent host', enabled: true, confirmMode: 'token' } } }));
     expect(((await rpc('tools/list')).tools as { name: string }[]).map(x => x.name)).toEqual(['ask_helper', 'run_plan_step']);
     const asked = await rpc('tools/call', { name: 'ask_helper', arguments: { question: 'close 1' } });
     expect(JSON.stringify(asked.structuredContent)).toContain('"plan":"p1"');
