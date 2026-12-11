@@ -1,6 +1,6 @@
 {
   "name": "@bbmumford/bot-testing",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Test harness for agents: fake Bot Connector and token issuer, activity and turn factories, a scripted model, a fake MCP server wire, the safety cases and the contract suites.",
   "license": "MIT",
   "type": "module",
@@ -22,11 +22,11 @@
     "build": "tsc -b"
   },
   "dependencies": {
-    "@bbmumford/bot-contracts": "0.5.0",
-    "@bbmumford/core": "0.5.0",
-    "@bbmumford/bot-cards": "0.5.0",
-    "@bbmumford/bot-core": "0.5.0",
-    "@bbmumford/assistant-engine": "0.5.0",
-    "@bbmumford/mcp": "0.5.0"
+    "@bbmumford/bot-contracts": "0.5.1",
+    "@bbmumford/core": "0.5.1",
+    "@bbmumford/bot-cards": "0.5.1",
+    "@bbmumford/bot-core": "0.5.1",
+    "@bbmumford/assistant-engine": "0.5.1",
+    "@bbmumford/mcp": "0.5.1"
   }
 }

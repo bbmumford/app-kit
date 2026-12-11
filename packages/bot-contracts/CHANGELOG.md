@@ -1,5 +1,9 @@
 # @bbmumford/bot-contracts
 
+## 0.5.1
+
+- Released with the kit; no changes in this package.
+
 ## 0.5.0
 
 - Added: the refusal code `confirm_by_person`.

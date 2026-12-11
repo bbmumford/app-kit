@@ -40,7 +40,7 @@ function desk() {
 
 /** The calling client app: the agent that exchanged the person's token. */
 const AGENT_APP = '0f0f0f0f-1111-4222-8333-444444444444';
-const HOST: McpClientPolicy = { mode: 'allowlist', clients: { [AGENT_APP]: { name: 'Helper agent', enabled: true, confirmMode: 'token' } } };
+const HOST: McpClientPolicy = { clientPolicy: 'allowlist', clients: { [AGENT_APP]: { name: 'Helper agent', enabled: true, confirmMode: 'token' } } };
 
 function serverFor(handlers: McpHandlers, o: { sessions?: boolean; clients?: McpClientPolicy } = {}): McpServer {
   return createMcpServer({
@@ -148,15 +148,18 @@ describe('only a person confirms: the client policy', () => {
 
   it('reads a client policy: problems, the allow-list, disabled entries, defaults and tiers', () => {
     expect(clientPolicyProblems(HOST)).toEqual([]);
-    expect(clientPolicyProblems({ mode: 'all', clients: { 'not-an-id': { name: '', enabled: 'yes', maxTier: 3, confirmMode: 'press' } } })).toEqual([
-      'mode must be open or allowlist', 'clients.not-an-id: the key must be a client app id', 'clients.not-an-id.name must be 1-100 characters',
-      'clients.not-an-id.enabled must be true or false', 'clients.not-an-id.maxTier must be 0, 1 or 2', 'clients.not-an-id.confirmMode must be token or web'
+    expect(clientPolicyProblems({ clientPolicy: 'all', clients: { 'not-an-id': {}, [OTHER_APP]: { name: '', enabled: 'yes', maxTier: 3, confirmMode: 'press', denyTools: ['bad name'], rate: { perMinute: 0 } } } })).toEqual([
+      'clientPolicy must be open or allowlist', "clients.not-an-id: the key must be the client's application (client) id",
+      `clients.${OTHER_APP}.name is required (at most 80 characters)`, `clients.${OTHER_APP}.enabled must be true or false`, `clients.${OTHER_APP}.maxTier must be 0, 1 or 2`,
+      `clients.${OTHER_APP}.denyTools must be a list of names (a trailing * matches a prefix)`, `clients.${OTHER_APP}.confirmMode must be token or web`, `clients.${OTHER_APP}.rate.perMinute must be 1-10000`
     ]);
+    // The hub's own settings shape reads the same here: domains, denyTools and rate included.
+    expect(clientPolicyProblems({ clientPolicy: 'allowlist', clients: { [AGENT_APP]: { name: 'Helper agent', enabled: true, maxTier: 2, confirmMode: 'token', domains: ['knowledge', 'self-service'], denyTools: ['m365_*'], rate: { perMinute: 30 } } } })).toEqual([]);
     expect(viaOf(HOST, AGENT_APP.toUpperCase())).toEqual({ client: AGENT_APP, name: 'Helper agent', maxTier: 2, confirmMode: 'token' });
     expect(viaOf(HOST, OTHER_APP)).toBe('refused');
-    expect(viaOf({ mode: 'open', clients: { [AGENT_APP]: { name: 'Helper agent', enabled: false } } }, AGENT_APP)).toBe('refused');
+    expect(viaOf({ clientPolicy: 'open', clients: { [AGENT_APP]: { name: 'Helper agent', enabled: false } } }, AGENT_APP)).toBe('refused');
     expect(viaOf(undefined, undefined)).toEqual({ client: null, name: null, maxTier: 2, confirmMode: 'web' });
-    expect(viaOf({ mode: 'open', clients: {}, confirmMode: 'token' }, OTHER_APP)).toMatchObject({ client: OTHER_APP, confirmMode: 'token' });
+    expect(viaOf({ clientPolicy: 'open', clients: {}, confirmMode: 'token' }, OTHER_APP)).toMatchObject({ client: OTHER_APP, confirmMode: 'token' });
     const { source } = desk();
     expect(source.tools.map(t => [t.name, tierOf(t)])).toEqual([['get_ticket', 0], ['add_note', 1], ['close_ticket', 2], ['delete_ticket', 2]]);
     expect(receiptIdOf(`rc_abcdefgh12.1893456000.${'x'.repeat(43)}`)).toBe('rc_abcdefgh12');
@@ -166,13 +169,18 @@ describe('only a person confirms: the client policy', () => {
 
   it('refuses an unlisted client, and a client capped at changes never sees or runs a consequential tool', async () => {
     const { source, tickets } = desk();
-    const server = serverFor(serveToolSources([source]), { clients: { mode: 'allowlist', clients: { [AGENT_APP]: { name: 'Helper agent', enabled: true, maxTier: 1, confirmMode: 'token' } } } });
+    const server = serverFor(serveToolSources([source]), { clients: { clientPolicy: 'allowlist', clients: { [AGENT_APP]: { name: 'Helper agent', enabled: true, maxTier: 1, confirmMode: 'token' } } } });
     const other = await server.http({ method: 'POST', headers: { authorization: 'Bearer obo:token-of-alice', 'x-client': OTHER_APP }, body: { jsonrpc: '2.0', id: 1, method: 'initialize', params: {} } });
     expect(other).toMatchObject({ status: 403, body: { error: 'client_not_allowed' } });
     expect((await remoteFor(server).list(person('alice'))).map(t => t.name)).toEqual(['get_ticket', 'add_note']);
     const capped = await serveToolSources([source]).callTool(person('alice'), 'close_ticket', { id: '1' }, { via: { client: AGENT_APP, name: 'Helper agent', maxTier: 1, confirmMode: 'token' } });
     expect(capped).toMatchObject({ isError: true, structuredContent: { refused: { code: 'not_permitted' } } });
     expect(tickets.get('1')!.status).toBe('Open');
+    // denyTools hides tools from that client (exact names, or a prefix with *), and calling one is "unknown".
+    const deny = serverFor(serveToolSources([source]), { clients: { clientPolicy: 'allowlist', clients: { [AGENT_APP]: { name: 'Helper agent', enabled: true, confirmMode: 'token', denyTools: ['add_*', 'get_ticket'] } } } });
+    expect((await remoteFor(deny).list(person('alice'))).map(t => t.name)).toEqual(['close_ticket', 'delete_ticket']);
+    const via = viaOf({ clientPolicy: 'open', clients: { [AGENT_APP]: { name: 'Helper agent', enabled: true, denyTools: ['get_ticket'] } } }, AGENT_APP);
+    expect((await serveToolSources([source]).callTool(person('alice'), 'get_ticket', { id: '1' }, { via: via as Exclude<typeof via, 'refused'> })).content[0]!.text).toBe('Unknown tool get_ticket.');
   });
 
   it('a client that confirms in the app gets no consequential tool when the app keeps no approvals', async () => {
@@ -188,7 +196,7 @@ describe('only a person confirms: the client policy', () => {
     const approvals = approvalStore(memoryStore<PendingConfirmation>());
     const audit: AuditEntry[] = [];
     const server = serverFor(serveToolSources([source], { approvals, approveUrl: id => `https://desk.example.test/approve/${id}`, audit: { write: async e => { audit.push(e); } } }),
-      { clients: { mode: 'open', clients: {} } });
+      { clients: { clientPolicy: 'open', clients: {} } });
     const remote = remoteFor(server);
     const alice = person('alice');
     const p = await remote.prepare('close_ticket', { id: '1' }, { caller: alice });

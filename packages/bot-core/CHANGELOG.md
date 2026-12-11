@@ -1,5 +1,9 @@
 # @bbmumford/bot-core
 
+## 0.5.1
+
+- Released with the kit; no changes in this package.
+
 ## 0.5.0
 
 - Added: `createMcpServeChannel` takes the client policy (`clients`) and, for clients that confirm in the app, `approvals`, `approveUrl` and `audit`. Without a trusted host or an approval store, MCP clients may ask the agent but not run a plan step.

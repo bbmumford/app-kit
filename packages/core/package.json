@@ -1,6 +1,6 @@
 {
   "name": "@bbmumford/core",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Shared by web apps, agents and MCP servers: tokens (managed identity, federated credential, on-behalf-of), the delegated-token check, HTTP with an allow-list, JSON Schema, canonical JSON, redaction, the untrusted-content fence, stores, telemetry, Key Vault secrets and zone-aware wall-clock times.",
   "license": "MIT",
   "type": "module",

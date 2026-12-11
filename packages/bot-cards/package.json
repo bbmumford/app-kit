@@ -1,6 +1,6 @@
 {
   "name": "@bbmumford/bot-cards",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "CardModel to Adaptive Card 1.5 and to the web chat's view model: plan, receipt, step-up, notice, alert, facts, sign-in and error cards, with a size guard.",
   "license": "MIT",
   "type": "module",
@@ -22,6 +22,6 @@
     "build": "tsc -b"
   },
   "dependencies": {
-    "@bbmumford/bot-contracts": "0.5.0"
+    "@bbmumford/bot-contracts": "0.5.1"
   }
 }

@@ -1,5 +1,9 @@
 # @bbmumford/mcp
 
+## 0.5.1
+
+- Changed: the client policy uses the hub's MCP settings shape exactly: `clientPolicy` (was `mode`; absent = open), names of at most 80 characters, at most 50 clients, and the hub's messages. An entry may carry `denyTools` (applied: those tools are hidden from that client and unknown if called), and the hub's `domains` and `rate` (checked for shape; the hub applies them).
+
 ## 0.5.0
 
 - Added: only a person confirms. A client's receipt counts only once its person approved the confirmation in the app (`confirmMode: "web"`, the default) or when the client is listed as a trusted host that collects the person's own press (`confirmMode: "token"`, audited per run as `mcp.confirmed`). A call before the approval is refused with `confirm_by_person`; nothing runs and the receipt stays good.

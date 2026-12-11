@@ -1,5 +1,9 @@
 # @bbmumford/assistant-engine
 
+## 0.5.1
+
+- Released with the kit; no changes in this package.
+
 ## 0.5.0
 
 - Added: `CapabilityPort.approve(receipt, person, typed)`, as in the hub: the press approves the receipt as the person before it counts; a refused approval runs nothing.

@@ -223,7 +223,7 @@ describe('mail, MCP and schedules', () => {
     const rpcOf = (server: ReturnType<typeof serve>) => async (method: string, params: Record<string, unknown> = {}) => ((await server.http({ method: 'POST', headers: { authorization: 'Bearer t' }, body: { jsonrpc: '2.0', id: 1, method, params } })).body as { result: Record<string, unknown> }).result;
     // A client that confirms in the app, with no approval page: it may ask, never run a step.
     expect(((await rpcOf(serve())('tools/list')).tools as { name: string }[]).map(x => x.name)).toEqual(['ask_helper']);
-    const rpc = rpcOf(serve({ mode: 'allowlist', clients: { [HOST_APP]: { name: 'Agent host', enabled: true, confirmMode: 'token' } } }));
+    const rpc = rpcOf(serve({ clientPolicy: 'allowlist', clients: { [HOST_APP]: { name: 'Agent host', enabled: true, confirmMode: 'token' } } }));
     expect(((await rpc('tools/list')).tools as { name: string }[]).map(x => x.name)).toEqual(['ask_helper', 'run_plan_step']);
     const asked = await rpc('tools/call', { name: 'ask_helper', arguments: { question: 'close 1' } });
     expect(JSON.stringify(asked.structuredContent)).toContain('"plan":"p1"');

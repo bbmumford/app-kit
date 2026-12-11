@@ -12,10 +12,14 @@
 //   - the organisation marked the client a trusted host that collects the person's own press for exactly that call
 //     (`confirmMode: "token"`); each such run is audited as confirmed through that host.
 // A server with no approval store offers "web" clients no consequential tools at all (they could never be approved).
-// The client policy is data (which client apps may call, how far, how they confirm), the hub's shape:
-//   { "mode": "allowlist", "confirmMode": "web",
-//     "clients": { "<client app id>": { "name": "…", "enabled": true, "maxTier": 2, "confirmMode": "token" } } }
-// Tiers: 0 reads, 1 changes that take no confirmation, 2 consequential. A client entry only narrows.
+// The client policy is data (which client apps may call, how far, how they confirm), exactly the hub's MCP settings
+// shape, so one file reads the same in the hub and in any kit server:
+//   { "clientPolicy": "allowlist", "confirmMode": "web",
+//     "clients": { "<client app id>": { "name": "…", "enabled": true, "maxTier": 2, "confirmMode": "token",
+//                                       "denyTools": ["…"], "domains": ["…"], "rate": { "perMinute": 30 } } } }
+// Tiers: 0 reads, 1 changes that take no confirmation, 2 consequential. A client entry only narrows. A kit server
+// applies clientPolicy, enabled, maxTier, confirmMode and denyTools; domains (the hub's capability domains) and rate
+// are the hub's and are checked for shape only. The policy-level confirmMode is the hub's deployment setting.
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { confirmFor, isPrepared, riskOf, type Caller, type ToolSource, type ToolSpec } from '@bbmumford/bot-contracts';
 import { DATA_NOT_INSTRUCTIONS, fenceToolResult, type AuditSink, type Telemetry } from '@bbmumford/core';
@@ -36,11 +40,17 @@ export interface McpClientEntry {
   maxTier?: Tier;
   /** This client's confirmation mode (default: the policy's). */
   confirmMode?: ConfirmMode;
+  /** Tool names never offered to the client (exact, or a prefix ending in '*'). */
+  denyTools?: string[];
+  /** The hub's capability domains the client may use (the hub applies them; a kit server checks the shape only). */
+  domains?: string[];
+  /** Calls a person makes through this client per minute (the hub applies it; a kit server checks the shape only). */
+  rate?: { perMinute?: number };
 }
 
 export interface McpClientPolicy {
-  /** `open`: any client with a valid token (a listed one is narrowed); `allowlist`: only listed, enabled clients. */
-  mode: 'open' | 'allowlist';
+  /** `open` (default): any client with a valid token (a listed one is narrowed); `allowlist`: only listed, enabled clients. */
+  clientPolicy?: 'open' | 'allowlist';
   /** Keyed by the client's app id (the token's azp / appid). */
   clients: Record<string, McpClientEntry>;
   /** For clients without their own (default `web`). */
@@ -48,28 +58,43 @@ export interface McpClientPolicy {
 }
 
 /** What the server knows about the client a call came through. */
-export interface McpVia { client: string | null; name: string | null; maxTier: Tier; confirmMode: ConfirmMode }
+export interface McpVia { client: string | null; name: string | null; maxTier: Tier; confirmMode: ConfirmMode; denyTools?: string[] }
 
 const VIA_DEFAULT: McpVia = { client: null, name: null, maxTier: 2, confirmMode: 'web' };
 const CLIENT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const NAME_PATTERN = /^[a-z0-9][a-z0-9_.-]{0,63}\*?$/i;
+const LIMITS = { clients: 50, name: 80, list: 50, perMinute: 10_000 } as const;
+const denied = (name: string, patterns: readonly string[] | undefined): boolean =>
+  !!patterns?.some(p => (p.endsWith('*') ? name.toLowerCase().startsWith(p.slice(0, -1).toLowerCase()) : name.toLowerCase() === p.toLowerCase()));
 
 /** Problems with a client policy (empty = sound). */
 export function clientPolicyProblems(p: unknown): string[] {
   const out: string[] = [];
   if (!p || typeof p !== 'object' || Array.isArray(p)) return ['the client policy must be an object'];
   const v = p as Record<string, unknown>;
-  if (v.mode !== 'open' && v.mode !== 'allowlist') out.push('mode must be open or allowlist');
+  if (v.clientPolicy !== undefined && v.clientPolicy !== 'open' && v.clientPolicy !== 'allowlist') out.push('clientPolicy must be open or allowlist');
   if (v.confirmMode !== undefined && v.confirmMode !== 'token' && v.confirmMode !== 'web') out.push('confirmMode must be token or web');
-  if (!v.clients || typeof v.clients !== 'object' || Array.isArray(v.clients)) return [...out, 'clients must be an object keyed by client app id'];
-  for (const [id, e] of Object.entries(v.clients as Record<string, unknown>)) {
-    const at = `clients.${id}`;
-    if (!CLIENT_ID.test(id)) out.push(`${at}: the key must be a client app id`);
+  if (!v.clients || typeof v.clients !== 'object' || Array.isArray(v.clients)) return [...out, 'clients must be an object of client id → settings'];
+  const entries = Object.entries(v.clients as Record<string, unknown>);
+  if (entries.length > LIMITS.clients) out.push(`at most ${LIMITS.clients} clients`);
+  for (const [id, e] of entries) {
+    const at = `clients.${id.slice(0, 40)}`;
+    if (!CLIENT_ID.test(id)) { out.push(`${at}: the key must be the client's application (client) id`); continue; }
     if (!e || typeof e !== 'object' || Array.isArray(e)) { out.push(`${at} must be an object`); continue; }
     const c = e as Record<string, unknown>;
-    if (typeof c.name !== 'string' || !c.name.trim() || c.name.length > 100) out.push(`${at}.name must be 1-100 characters`);
+    if (typeof c.name !== 'string' || !c.name.trim() || c.name.length > LIMITS.name) out.push(`${at}.name is required (at most ${LIMITS.name} characters)`);
     if (typeof c.enabled !== 'boolean') out.push(`${at}.enabled must be true or false`);
     if (c.maxTier !== undefined && c.maxTier !== 0 && c.maxTier !== 1 && c.maxTier !== 2) out.push(`${at}.maxTier must be 0, 1 or 2`);
+    for (const k of ['domains', 'denyTools'] as const) {
+      const list = c[k];
+      if (list === undefined) continue;
+      if (!Array.isArray(list) || list.length > LIMITS.list || list.some(x => typeof x !== 'string' || !NAME_PATTERN.test(x))) out.push(`${at}.${k} must be a list of names (a trailing * matches a prefix)`);
+    }
     if (c.confirmMode !== undefined && c.confirmMode !== 'token' && c.confirmMode !== 'web') out.push(`${at}.confirmMode must be token or web`);
+    if (c.rate !== undefined) {
+      const per = (c.rate as { perMinute?: unknown } | null)?.perMinute;
+      if (!c.rate || typeof c.rate !== 'object' || !(Number.isInteger(per) && (per as number) >= 1 && (per as number) <= LIMITS.perMinute)) out.push(`${at}.rate.perMinute must be 1-${LIMITS.perMinute}`);
+    }
   }
   return out;
 }
@@ -79,8 +104,9 @@ export function viaOf(policy: McpClientPolicy | undefined, client: string | unde
   const id = client ? client.toLowerCase() : null;
   const entry = id && policy ? Object.entries(policy.clients).find(([k]) => k.toLowerCase() === id)?.[1] ?? null : null;
   if (entry && !entry.enabled) return 'refused';
-  if (policy?.mode === 'allowlist' && !entry) return 'refused';
-  return { client: id, name: entry?.name ?? null, maxTier: entry?.maxTier ?? 2, confirmMode: entry?.confirmMode ?? policy?.confirmMode ?? VIA_DEFAULT.confirmMode };
+  if (policy?.clientPolicy === 'allowlist' && !entry) return 'refused';
+  return { client: id, name: entry?.name ?? null, maxTier: entry?.maxTier ?? 2, confirmMode: entry?.confirmMode ?? policy?.confirmMode ?? VIA_DEFAULT.confirmMode,
+    ...(entry?.denyTools ? { denyTools: entry.denyTools } : {}) };
 }
 
 /** A tool's tier: 0 a read, 1 a change that takes no confirmation, 2 consequential (it confirms first). */
@@ -266,13 +292,15 @@ export function serveToolSources(sources: ToolSource[], o: ServeOptions = {}): M
       const cap = capOf(via);
       const out: McpTool[] = [];
       const seen = new Set<string>();
-      for (const s of sources) for (const spec of await s.list(caller)) if (!seen.has(spec.name) && tierOf(spec) <= cap) { seen.add(spec.name); out.push(toMcpTool(spec)); }
+      for (const s of sources) for (const spec of await s.list(caller)) {
+        if (!seen.has(spec.name) && tierOf(spec) <= cap && !denied(spec.name, via.denyTools)) { seen.add(spec.name); out.push(toMcpTool(spec)); }
+      }
       return out;
     },
     async callTool(caller, name, args, meta) {
       const via = meta.via ?? VIA_DEFAULT;
       const hit = await find(caller, name);
-      if (!hit) return textResult(`Unknown tool ${name}.`, undefined, true);          // never reveal tools the caller can't see
+      if (!hit || denied(name, via.denyTools)) return textResult(`Unknown tool ${name}.`, undefined, true);   // never reveal tools the caller can't see
       if (tierOf(hit.spec) > capOf(via)) return textResult(OVER_TIER, { refused: { code: 'not_permitted', reason: OVER_TIER.replace(/^Not done: /, '') } }, true);
       const { input, token, phrase } = withoutConfirmation(args);
       const consequential = tierOf(hit.spec) === 2;
