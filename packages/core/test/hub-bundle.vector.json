@@ -1,0 +1,46 @@
+{
+  "about": "Signed by the hub's kernel/signedbundle/bundle.ts (lane 39 L7), so the kit checks the same bytes the hub signs.",
+  "anchor": [
+    {
+      "kty": "EC",
+      "crv": "P-256",
+      "x": "wlHbZ9LFvCwkpUmlHdOQhpGxonF8KBqf8Owz97ZfJiU",
+      "y": "KhgAys3rOOKzecvBJ9BKPpJe_TzZyCNfiW35Jo4CPzk",
+      "kid": "agent_bundle:e1",
+      "alg": "ES256",
+      "use": "sig"
+    }
+  ],
+  "first": {
+    "payload": "eyJ2IjoxLCJ0eXAiOiJvcHNkZWNrLmFnZW50LWJ1bmRsZSIsImluc3RhbGwiOiJodWItcml2ZXJiZW5kIiwiYWdlbnQiOiJmcm9udC1kZXNrIiwiY2xpZW50IjoiYXBwOjAwMDAwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDBjMSIsInZlcnNpb24iOjcsImlhdCI6MTc5NzMzNjAwMCwiZGVmaW5pdGlvbnMiOlt7ImtpbmQiOiJhZ2VudCIsImtleSI6ImZyb250LWRlc2siLCJ2ZXJzaW9uIjozLCJib2R5Ijp7InBlcnNvbmEiOiJZb3UgaGVscCBtZW1iZXJzLiIsInJ1bnRpbWUiOiJleHRlcm5hbCJ9fV19",
+    "sig": "wC22Gyg1F8d66aknt_PPD2uwIn3wC44DuccgpY67WTQILk3DQ28U5HQ8WlYtCWFKVHDX_sNVzvNuDrjfOdBmvg",
+    "kid": "agent_bundle:e1",
+    "keys": {
+      "keys": "W3sia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsIngiOiJ3bEhiWjlMRnZDd2twVW1sSGRPUWhwR3hvbkY4S0JxZjhPd3o5N1pmSmlVIiwieSI6IktoZ0F5czNyT09LemVjdkJKOUJLUHBKZV9Uelp5Q05maVczNUpvNENQemsiLCJraWQiOiJhZ2VudF9idW5kbGU6ZTEiLCJhbGciOiJFUzI1NiIsInVzZSI6InNpZyJ9XQ",
+      "endorsements": [
+        {
+          "kid": "agent_bundle:e1",
+          "sig": "Db12ymS-U02VFdElCqx6Qz3KDTJ7mL0bp7R8aUpKWMYE6XuSgRdedSi4KrLG9J51EjpmLmEXWTR5EWu4wnYYMg"
+        }
+      ]
+    }
+  },
+  "rotated": {
+    "payload": "eyJ2IjoxLCJ0eXAiOiJvcHNkZWNrLmFnZW50LWJ1bmRsZSIsImluc3RhbGwiOiJodWItcml2ZXJiZW5kIiwiYWdlbnQiOiJmcm9udC1kZXNrIiwiY2xpZW50IjoiYXBwOjAwMDAwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDBjMSIsInZlcnNpb24iOjgsImlhdCI6MTc5NzMzNjAwMCwiZGVmaW5pdGlvbnMiOlt7ImtpbmQiOiJhZ2VudCIsImtleSI6ImZyb250LWRlc2siLCJ2ZXJzaW9uIjozLCJib2R5Ijp7InBlcnNvbmEiOiJZb3UgaGVscCBtZW1iZXJzLiIsInJ1bnRpbWUiOiJleHRlcm5hbCJ9fV19",
+    "sig": "rUA9HH4Vl41GD4OY1jPcQWEZd4Di5oi1wlDSSOXa5Y28BA34GdaXz_7QVS_aY9iJ48Vvtt0TLrMZe-ni8LHKDw",
+    "kid": "agent_bundle:e2",
+    "keys": {
+      "keys": "W3sia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsIngiOiJkYlpuZzQ0VHhDZ1pfSjdzZEZjSzZEeXZwUWhjV2l3X3I2d2FKa3VFZU84IiwieSI6Inc5RHo4S2dhMHB6NXc4dHphaTRzY0FFcjlfbERSYjdTSDBhX21LdUlmREUiLCJraWQiOiJhZ2VudF9idW5kbGU6ZTIiLCJhbGciOiJFUzI1NiIsInVzZSI6InNpZyJ9LHsia3R5IjoiRUMiLCJjcnYiOiJQLTI1NiIsIngiOiJ3bEhiWjlMRnZDd2twVW1sSGRPUWhwR3hvbkY4S0JxZjhPd3o5N1pmSmlVIiwieSI6IktoZ0F5czNyT09LemVjdkJKOUJLUHBKZV9Uelp5Q05maVczNUpvNENQemsiLCJraWQiOiJhZ2VudF9idW5kbGU6ZTEiLCJhbGciOiJFUzI1NiIsInVzZSI6InNpZyJ9XQ",
+      "endorsements": [
+        {
+          "kid": "agent_bundle:e2",
+          "sig": "8QOhNQTEC4iHmhevGAYTBTde3DQPH9ZZ0W0j8CRcq7j8guz-KVc7ehSkv3AqFsGuLp8gv99OJ2sH03MTsb_BJg"
+        },
+        {
+          "kid": "agent_bundle:e1",
+          "sig": "bCETrAwY-_Ai-LaG_kPMZo5hYHEWlsbT_FRAluaCkvnrVW5WEbXhB5Rj-Q-XWS158Wz-VnEgohSpGlHUq9jlcw"
+        }
+      ]
+    }
+  }
+}

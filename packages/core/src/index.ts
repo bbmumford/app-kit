@@ -19,3 +19,4 @@ export * from './azure-table.js';
 export * from './telemetry.js';
 export * from './time.js';
 export * from './secrets.js';
+export * from './hub-bundle.js';
