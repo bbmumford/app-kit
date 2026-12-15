@@ -1,6 +1,6 @@
 {
   "name": "@bbmumford/mcp",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "Model Context Protocol for apps and agents: server, client with write support, MCP servers as tool sources on behalf of the person, confirmation receipts, untrusted-content fencing.",
   "license": "MIT",
   "type": "module",
@@ -22,7 +22,7 @@
     "build": "tsc -b"
   },
   "dependencies": {
-    "@bbmumford/bot-contracts": "0.5.1",
-    "@bbmumford/core": "0.5.1"
+    "@bbmumford/bot-contracts": "0.6.0",
+    "@bbmumford/core": "0.6.0"
   }
 }

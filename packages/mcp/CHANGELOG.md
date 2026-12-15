@@ -1,5 +1,9 @@
 # @bbmumford/mcp
 
+## 0.6.0
+
+- Released with the kit; no changes in this package.
+
 ## 0.5.1
 
 - Changed: the client policy uses the hub's MCP settings shape exactly: `clientPolicy` (was `mode`; absent = open), names of at most 80 characters, at most 50 clients, and the hub's messages. An entry may carry `denyTools` (applied: those tools are hidden from that client and unknown if called), and the hub's `domains` and `rate` (checked for shape; the hub applies them).
