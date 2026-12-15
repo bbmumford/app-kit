@@ -4,7 +4,7 @@ import { contentHash, crc32, lint, nextVersion, packageApp, publish, type Catalo
 
 const png = (w: number, h: number) => { const b = Buffer.alloc(33); Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(b); b.writeUInt32BE(w, 16); b.writeUInt32BE(h, 20); return b; };
 const def: TeamsAppDefinition = {
-  id: 'app-id', version: '1.0.0', manifestVersion: '1.21', name: { short: 'Helper' }, description: { short: 'Help', full: 'Helps.' },
+  id: 'app-id', version: '1.0.0', manifestVersion: '1.25', name: { short: 'Helper' }, description: { short: 'Help', full: 'Helps.' },
   developer: { name: 'Example', websiteUrl: 'https://example.test', privacyUrl: 'https://example.test/p', termsOfUseUrl: 'https://example.test/t' },
   accentColor: '#123456', bot: { botId: 'bot-id', scopes: ['personal', 'groupChat'] }, staticTabs: [{ entityId: 'about', name: 'About', websiteUrl: 'https://example.test', scopes: ['personal'] }],
   validDomains: ['example.test']
@@ -27,6 +27,10 @@ describe('teams app', () => {
     const size = Buffer.from(p.zip).readUInt32LE(18);
     const manifest = JSON.parse(Buffer.from(p.zip.subarray(43, 43 + size)).toString());
     expect(manifest).toMatchObject({ id: 'app-id', bots: [{ botId: 'bot-id' }] });
+    // Schema 1.25 with channel readiness: the catalogue refuses a team-scoped bot without it.
+    expect(manifest).toMatchObject({ manifestVersion: '1.25', supportsChannelFeatures: 'tier1' });
+    expect(manifest.$schema).toMatch(/\/v1\.25\//);
+    expect(manifest).not.toHaveProperty('supportedChannelTypes');
     expect(Buffer.from(p.zip).readUInt32LE(14)).toBe(crc32(Buffer.from(JSON.stringify(manifest, null, 2))));
     expect(packageApp(def, { color: png(96, 96), outline: png(32, 32) }).errors).toEqual(['color.png must be a 192 × 192 PNG']);
     void inflateRawSync;

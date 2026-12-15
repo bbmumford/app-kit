@@ -10,7 +10,7 @@ export interface TeamsAppDefinition {
   /** Manifest id, from the app's config. */
   id: string;
   version: string;
-  manifestVersion: '1.21';
+  manifestVersion: '1.25';
   name: { short: string; full?: string };
   description: { short: string; full: string };
   developer: { name: string; websiteUrl: string; privacyUrl: string; termsOfUseUrl: string };
@@ -28,11 +28,18 @@ export interface TeamsAppDefinition {
   validDomains: string[];
 }
 
-export const MANIFEST_SCHEMA = 'https://developer.microsoft.com/json-schemas/teams/v1.21/MicrosoftTeams.schema.json';
+export const MANIFEST_SCHEMA = 'https://developer.microsoft.com/json-schemas/teams/v1.25/MicrosoftTeams.schema.json';
+/**
+ * Channel readiness. Since late 2026 the Teams catalogue refuses a team-scoped bot without it ("Update your manifest to
+ * include supportsChannelFeatures=tier1"); the property exists from schema 1.25 and replaces supportedChannelTypes.
+ * Tier 1 is for apps that don't rely on team or channel membership for delivery, tasks or permissions, a team's files,
+ * data across channels, or the user type: an assistant acting as each person does none of these.
+ */
+export const CHANNEL_FEATURES = 'tier1';
 
 export function buildManifest(d: TeamsAppDefinition): Record<string, unknown> {
   return {
-    $schema: MANIFEST_SCHEMA, manifestVersion: d.manifestVersion, version: d.version, id: d.id,
+    $schema: MANIFEST_SCHEMA, manifestVersion: d.manifestVersion, supportsChannelFeatures: CHANNEL_FEATURES, version: d.version, id: d.id,
     developer: d.developer, name: { short: d.name.short, full: d.name.full ?? d.name.short }, description: d.description,
     icons: { color: 'color.png', outline: 'outline.png' }, accentColor: d.accentColor,
     ...(d.bot ? { bots: [{ botId: d.bot.botId, scopes: d.bot.scopes, supportsFiles: !!d.bot.supportsFiles, isNotificationOnly: !!d.bot.isNotificationOnly,
