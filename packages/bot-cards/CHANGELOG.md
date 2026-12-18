@@ -1,5 +1,9 @@
 # @bbmumford/bot-cards
 
+## 0.7.0
+
+- Released with the kit; no changes in this package.
+
 ## 0.6.0
 
 - Released with the kit; no changes in this package.

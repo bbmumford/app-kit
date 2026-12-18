@@ -1,5 +1,9 @@
 # @bbmumford/teams-app
 
+## 0.7.0
+
+- Released with the kit; no changes in this package.
+
 ## 0.6.0
 
 - Manifests are schema 1.25 with `supportsChannelFeatures: "tier1"`: the Teams catalogue now refuses a team-scoped bot without it. The definition's `manifestVersion` is `'1.25'`.
