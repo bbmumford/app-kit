@@ -5,4 +5,4 @@
  * and the stream parser are pure, so hosts and tests can drive them without a browser.
  */
 export * from './reducer.js';
-export { defineChatElement, type ChatHost } from './element.js';
+export { chatRequestHeaders, defineChatElement, type ChatHost } from './element.js';

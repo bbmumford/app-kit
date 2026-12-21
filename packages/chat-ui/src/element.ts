@@ -9,6 +9,11 @@ export interface ChatHost {
   endpoint: string;
   /** The bearer token for the endpoint; with claims after a step-up challenge. */
   token(claims?: string): Promise<string>;
+  /**
+   * The headers that carry the token (default: `authorization: Bearer <token>`). A host behind a gateway that rewrites
+   * Authorization (Azure Static Web Apps does) sends it in a header of its own instead. The content type is always JSON.
+   */
+  headers?(token: string): Record<string, string>;
   /** Where links open (default: a new tab). */
   open?(url: string): void;
   placeholder?: string;
@@ -28,6 +33,14 @@ button.positive{background:var(--kit-positive,#1a7f37);color:var(--kit-on-positi
 form{display:flex;gap:8px;padding:var(--kit-space,12px);border-top:1px solid var(--kit-border,#ddd)}textarea{flex:1;font:inherit;resize:none;min-height:2.5em}
 table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:2px 6px;border-bottom:1px solid var(--kit-border,#eee)}
 `;
+
+/** The request headers for one call: the host's token headers (or a bearer Authorization), then the JSON content type. */
+export function chatRequestHeaders(host: Pick<ChatHost, 'headers'>, token: string): Record<string, string> {
+  const own = host.headers ? host.headers(token) : { authorization: `Bearer ${token}` };
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(own)) if (k.toLowerCase() !== 'content-type' && typeof v === 'string') out[k] = v;
+  return { ...out, 'content-type': 'application/json' };
+}
 
 type El = HTMLElement;
 const h = (tag: string, cls?: string, text?: string): El => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
@@ -59,7 +72,7 @@ export function defineChatElement(tag = 'kit-chat'): void {
 
     private async call(body: Record<string, unknown>, claims?: string) {
       if (!this.host) throw new Error('kit-chat has no host');
-      const res = await fetch(this.host.endpoint, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${await this.host.token(claims)}` },
+      const res = await fetch(this.host.endpoint, { method: 'POST', headers: chatRequestHeaders(this.host, await this.host.token(claims)),
         body: JSON.stringify({ ...body, ...(this.state.conversationId ? { conversationId: this.state.conversationId } : {}) }) });
       if (!res.ok || !res.body) { this.apply({ type: 'failed', message: res.status === 401 ? 'Sign in again to carry on.' : 'I could not reach the assistant. Try again.' }); return; }
       const reader = res.body.getReader();
