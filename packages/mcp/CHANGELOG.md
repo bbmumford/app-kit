@@ -1,5 +1,9 @@
 # @bbmumford/mcp
 
+## 0.8.1
+
+- Released with the kit; no changes in this package.
+
 ## 0.8.0
 
 - Released with the kit; no changes in this package.

@@ -1,5 +1,9 @@
 # @bbmumford/chat-ui
 
+## 0.8.1
+
+- After a step-up, the last message or press is sent again with the new claims (it sent an empty body, which the agent's chat API refuses); a failed repeat says so.
+
 ## 0.8.0
 
 - `ChatHost.headers(token)`: a host behind a gateway that rewrites Authorization (Azure Static Web Apps does) sends the token in a header of its own; without it the token goes as `authorization: Bearer <token>`, as before. `chatRequestHeaders` builds a call's headers; the content type is always JSON.
