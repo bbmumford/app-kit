@@ -1,5 +1,9 @@
 # @bbmumford/core
 
+## 0.8.0
+
+- Released with the kit; no changes in this package.
+
 ## 0.7.0
 
 - The hub's signed bundle: `hubBundleLoader` loads an AI agent's definitions from its hub (`GET /api/agent-bundles/<agent>`), checks the hub signed them for this agent and this app, keeps the last good one across restarts and runs on it when a load fails, for at most 24 hours since the hub last vouched for it (`HUB_BUNDLE_MAX_AGE_MS`; a 401 included); a 410 marks it ended. `hubAgentRuns` says whether the app may answer, and `hubAgentStopped` why not.

@@ -1,5 +1,9 @@
 # @bbmumford/chat-ui
 
+## 0.8.0
+
+- `ChatHost.headers(token)`: a host behind a gateway that rewrites Authorization (Azure Static Web Apps does) sends the token in a header of its own; without it the token goes as `authorization: Bearer <token>`, as before. `chatRequestHeaders` builds a call's headers; the content type is always JSON.
+
 ## 0.7.0
 
 - Released with the kit; no changes in this package.

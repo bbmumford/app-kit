@@ -1,5 +1,9 @@
 # @bbmumford/tool-packs
 
+## 0.8.0
+
+- Released with the kit; no changes in this package.
+
 ## 0.7.0
 
 - Released with the kit; no changes in this package.
