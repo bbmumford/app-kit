@@ -14,6 +14,12 @@ export interface ChatHost {
    * Authorization (Azure Static Web Apps does) sends it in a header of its own instead. The content type is always JSON.
    */
   headers?(token: string): Record<string, string>;
+  /**
+   * A step-up challenge (sign in again with these claims). The host runs its own sign-in and resolves true when it is
+   * done: the chat then sends the last message or press again. Without it, the chat shows the reason and the host calls
+   * stepUpDone() itself.
+   */
+  stepUp?(claims: string, reason: string): Promise<boolean>;
   /** Where links open (default: a new tab). */
   open?(url: string): void;
   placeholder?: string;
@@ -40,6 +46,17 @@ export function chatRequestHeaders(host: Pick<ChatHost, 'headers'>, token: strin
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(own)) if (k.toLowerCase() !== 'content-type' && typeof v === 'string') out[k] = v;
   return { ...out, 'content-type': 'application/json' };
+}
+
+/**
+ * After a call that ended with a step-up challenge: hand it to the host, and when the host says it is done, carry on
+ * (send the last message or press again). True when it carried on.
+ */
+export async function handOverStepUp(host: Pick<ChatHost, 'stepUp'>, stepUp: { claims: string; reason: string } | null, carryOn: () => Promise<void>): Promise<boolean> {
+  if (!stepUp || !host.stepUp) return false;
+  const done = await host.stepUp(stepUp.claims, stepUp.reason).catch(() => false);
+  if (done) await carryOn();
+  return done === true;
 }
 
 type El = HTMLElement;
@@ -85,6 +102,7 @@ export function defineChatElement(tag = 'kit-chat'): void {
         for (const e of lines.push(dec.decode(value, { stream: true }))) this.apply(e);
       }
       for (const e of lines.flush()) this.apply(e);
+      await handOverStepUp(this.host, this.state.stepUp, () => this.stepUpDone());
     }
 
     async say(text: string) {
