@@ -50,7 +50,8 @@ export function defineChatElement(tag = 'kit-chat'): void {
   class KitChat extends HTMLElement {
     host: ChatHost | null = null;
     private state: ChatState = initialState();
-    private last: (() => Promise<void>) | null = null;
+    /** What the last message or press sent, to send again (with the new claims) once a step-up is satisfied. */
+    private last: Record<string, unknown> | null = null;
     private root = this.attachShadow({ mode: 'open' });
     private log = h('div', 'log');
 
@@ -88,7 +89,7 @@ export function defineChatElement(tag = 'kit-chat'): void {
 
     async say(text: string) {
       this.apply({ type: 'send', text, id: `p${Date.now()}` });
-      this.last = () => this.call({ text });
+      this.last = { text };
       await this.call({ text }).catch(() => this.apply({ type: 'failed', message: 'I could not reach the assistant. Try again.' }));
     }
 
@@ -96,7 +97,7 @@ export function defineChatElement(tag = 'kit-chat'): void {
       if (a.url) { (this.host?.open ?? (u => window.open(u, '_blank', 'noopener')))(a.url); return; }
       const action = { verb: a.verb, plan: a.data?.plan, step: a.data?.step, ...(typed ? { typed } : {}) };
       this.apply({ type: 'press' });
-      this.last = () => this.call({ action });
+      this.last = { action };
       await this.call({ action }).catch(() => this.apply({ type: 'failed', message: 'That press did not reach the assistant. Try again.' }));
     }
 
@@ -104,7 +105,7 @@ export function defineChatElement(tag = 'kit-chat'): void {
     async stepUpDone() {
       const s = this.state.stepUp;
       this.apply({ type: 'stepUpDone' });
-      if (s && this.last) await this.call({}, s.claims).catch(() => undefined);
+      if (s && this.last) await this.call(this.last, s.claims).catch(() => this.apply({ type: 'failed', message: 'I could not reach the assistant. Try again.' }));
     }
 
     private draw() {
