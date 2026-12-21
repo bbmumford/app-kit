@@ -1,5 +1,9 @@
 # @bbmumford/chat-ui
 
+## 0.9.0
+
+- `ChatHost.stepUp(claims, reason)`: a step-up challenge goes to the host's own sign-in; when it resolves true the chat sends the last message or press again (`handOverStepUp`). Without it, the chat shows the reason and the host calls `stepUpDone()`, as before.
+
 ## 0.8.1
 
 - After a step-up, the last message or press is sent again with the new claims (it sent an empty body, which the agent's chat API refuses); a failed repeat says so.

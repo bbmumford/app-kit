@@ -1,5 +1,9 @@
 # @bbmumford/assistant-engine
 
+## 0.9.0
+
+- A turn ends when its time is up (`budgets.turnTimeoutMs`, declared before but not enforced; a channel's own limit from `budgets.turnTimeoutMsByChannel`): the model call in flight is abandoned with no fallback after it, no further round or tool call starts, a tool already running finishes (a confirmed write is never cut off), and the turn says "This is taking longer than usual. Ask me again in a moment, or open the chat in Teams." (in Teams, without the last part). `agent.turn` logs outcome `timeout`; `turnTimeoutFor` says a channel's limit.
+
 ## 0.8.1
 
 - Released with the kit; no changes in this package.

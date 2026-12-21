@@ -1,5 +1,9 @@
 # @bbmumford/bot-contracts
 
+## 0.9.0
+
+- `Budgets.turnTimeoutMsByChannel`: a channel's own turn limit (5 s to 10 min), in place of `turnTimeoutMs`.
+
 ## 0.8.1
 
 - Released with the kit; no changes in this package.
