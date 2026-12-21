@@ -147,7 +147,7 @@ export function createModel(o: ModelOptions): ModelPort {
     return day;
   }
   async function count(day: string | null, u: Usage) { if (day && o.budget) await o.budget.store.add(day, u.prompt + u.completion).catch(() => undefined); }
-  async function run<T extends { usage: Usage }>(tier: 'chat' | 'reasoning' | undefined, f: (d: string) => Promise<T>): Promise<T & { deployment: string }> {
+  async function run<T extends { usage: Usage }>(tier: 'chat' | 'reasoning' | undefined, f: (d: string) => Promise<T>, signal?: AbortSignal): Promise<T & { deployment: string }> {
     const day = await guard();
     const started = now();
     const maxWait = o.retry?.maxWaitMs ?? 5000;
@@ -155,6 +155,8 @@ export function createModel(o: ModelOptions): ModelPort {
     for (const d of chain(tier)) {
       for (let attempt = 0; attempt <= (o.retry?.max ?? 1); attempt++) {
         if (now() - started > (o.totalMs ?? 90_000)) throw new ModelError('model_unavailable', 'The model took too long');
+        // the turn's time is up: no next attempt and no fallback deployment
+        if (signal?.aborted) throw new ModelError('model_unavailable', 'The turn ran out of time');
         try {
           const out = await f(d);
           await count(day, out.usage);
@@ -162,6 +164,7 @@ export function createModel(o: ModelOptions): ModelPort {
           return { ...out, deployment: d };
         } catch (e) {
           if (e instanceof ModelError) throw e;
+          if (signal?.aborted) throw new ModelError('model_unavailable', 'The turn ran out of time');
           lastErr = e;
           if (!isHttpError(e)) break;
           if (e.code === 'timeout' || e.code === 'not_found' || e.code === 'network') break;                // next deployment at once
@@ -179,7 +182,7 @@ export function createModel(o: ModelOptions): ModelPort {
     throw new ModelError('model_unavailable', 'No model deployment answered');
   }
   return {
-    chat: r => run(r.tier, d => o.client.chat(d, r)),
+    chat: r => run(r.tier, d => o.client.chat(d, r), r.signal),
     json: r => run(r.tier, d => o.client.json(d, r))
   };
 }

@@ -7,6 +7,9 @@
 //   * Cards produced by tools are posted the moment the tool produces them.
 //   * At most `maxRounds` model rounds and `maxToolCallsPerRound` calls a round; every call is a metric with argument
 //     NAMES only.
+//   * When `signal` aborts (the turn's time is up), the model call in flight is abandoned, no further round or tool call
+//     starts, and the turn ends with `timedOut` and the host's words for it. A tool already running is never cut off
+//     (a write that was confirmed finishes); the turn stops after it.
 // Seeded from the hub assistant's turn, on the kit's model port and schema validator.
 import type { Citation, JsonSchema, TurnOutput, CardModel } from '@bbmumford/bot-contracts';
 import { fenceToolResult, validate } from '@bbmumford/core';
@@ -44,11 +47,18 @@ export interface TurnDeps {
   memory(role: 'user' | 'assistant', line: string): Promise<void>;
   metric(name: string, data: Record<string, string | number | boolean | null>): void;
   signal?: AbortSignal;
+  /** What the turn says when its time is up (default: TURN_TEXT.timedOut). */
+  timedOutText?: string;
 }
 
-export interface TurnResult { reply: string | null; calls: { name: string; args: Record<string, unknown>; ok: boolean }[]; cards: number; rounds: number; citations: Citation[] }
+export interface TurnResult { reply: string | null; calls: { name: string; args: Record<string, unknown>; ok: boolean }[]; cards: number; rounds: number; citations: Citation[]; timedOut?: true }
 
 export const TURN_LIMITS = { toolOutput: 12_000, rounds: 6, callsPerRound: 8, error: 500 } as const;
+/** The turn's own words when its time is up: in a chat, and in Teams (where opening Teams is no help). */
+export const TURN_TEXT = {
+  timedOut: 'This is taking longer than usual. Ask me again in a moment, or open the chat in Teams.',
+  timedOutInTeams: 'This is taking longer than usual. Ask me again in a moment.'
+} as const;
 
 const text = {
   unknownTool: (n: string) => `Unknown tool ${n}. Use only the tools you were given.`,
@@ -72,11 +82,21 @@ export async function runTurn(d: TurnDeps, userText: string, images: { dataUrl: 
   let cards = 0, faked = false;
   const rounds = d.maxRounds ?? TURN_LIMITS.rounds;
   const perRound = d.maxToolCallsPerRound ?? TURN_LIMITS.callsPerRound;
+  const timedOut = async (round: number): Promise<TurnResult> => {
+    const reply = d.timedOutText ?? TURN_TEXT.timedOut;
+    d.metric('engine.timeout', { round });
+    await d.memory('assistant', reply);
+    return { reply, calls, cards, rounds: round, citations, timedOut: true };
+  };
   for (let round = 1; round <= rounds; round++) {
+    if (d.signal?.aborted) return timedOut(round - 1);
     await d.emit({ type: 'typing' });
-    const out = await d.model.chat({ messages, tools: d.tools.map(t => ({ name: t.name, description: t.description, parameters: t.input })),
+    let out: Awaited<ReturnType<ModelPort['chat']>>;
+    try {
+      out = await d.model.chat({ messages, tools: d.tools.map(t => ({ name: t.name, description: t.description, parameters: t.input })),
       maxTokens: d.maxTokens, ...(d.temperature !== undefined ? { temperature: d.temperature } : {}), ...(d.effort !== undefined ? { effort: d.effort } : {}),
       ...(d.tier ? { tier: d.tier } : {}), ...(d.signal ? { signal: d.signal } : {}) });
+    } catch (e) { if (d.signal?.aborted) return timedOut(round); throw e; }
     d.metric('engine.model', { round, prompt: out.usage.prompt, cached: out.usage.cached, completion: out.usage.completion, deployment: out.deployment });
     if (!out.toolCalls.length) {
       let reply = (out.content || '').trim() || null;
@@ -92,6 +112,8 @@ export async function runTurn(d: TurnDeps, userText: string, images: { dataUrl: 
     messages.push({ role: 'assistant', content: out.content, tool_calls: out.toolCalls.map(c => ({ id: c.id, type: 'function', function: { name: c.name, arguments: c.arguments } })) });
     let terminalReply: string | null = null, terminal = false;
     for (const [n, c] of out.toolCalls.entries()) {
+      // Time is up: the calls not yet started are answered as not run, so the conversation stays well formed.
+      if (d.signal?.aborted) { messages.push({ role: 'tool', tool_call_id: c.id, content: JSON.stringify({ error: 'Not run: the turn ran out of time.' }) }); continue; }
       const t = byName.get(c.name);
       let result: unknown;
       let ok = false;
@@ -130,6 +152,7 @@ export async function runTurn(d: TurnDeps, userText: string, images: { dataUrl: 
       await d.memory('assistant', reply);
       return { reply, calls, cards, rounds: round, citations };
     }
+    if (d.signal?.aborted) return timedOut(round);
   }
   await d.memory('assistant', text.tooLong);
   return { reply: text.tooLong, calls, cards, rounds, citations };

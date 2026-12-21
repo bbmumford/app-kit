@@ -4,6 +4,7 @@
 // are what the kit validates a bundle against; they follow the hub's kinds of the same names.
 import type { JsonSchema } from './errors.js';
 import type { Autonomy, Risk } from './risk.js';
+import type { ChannelKind } from './turn.js';
 
 /** Who may use something: any match admits. `everyone`, `group:<object id>`, `role:<name>`, `user:<object id>`. */
 export type Audience = string[];
@@ -42,7 +43,13 @@ export interface ModelArea {
 }
 
 export interface MemoryPolicy { conversationDays: number; personDays: number; maxRows: number; maxChars: number }
-export interface Budgets { perPersonPerMinute: number; maxRounds: number; maxToolCallsPerRound: number; turnTimeoutMs: number }
+export interface Budgets {
+  perPersonPerMinute: number; maxRounds: number; maxToolCallsPerRound: number;
+  /** How long a turn may take before it answers that it is taking longer than usual. */
+  turnTimeoutMs: number;
+  /** A channel's own limit, in place of turnTimeoutMs (for example a web chat behind a gateway that gives up sooner). */
+  turnTimeoutMsByChannel?: Partial<Record<ChannelKind, number>>;
+}
 
 export interface AutonomyRule { tool: string; scope?: string; level: Autonomy }
 
@@ -163,7 +170,8 @@ export const AGENT_DEFINITION_SCHEMA: JsonSchema = {
       maxRows: { type: 'integer', minimum: 0, maximum: 200 }, maxChars: { type: 'integer', minimum: 0, maximum: 200_000 } } },
     budgets: { type: 'object', required: ['perPersonPerMinute', 'maxRounds', 'maxToolCallsPerRound', 'turnTimeoutMs'], properties: {
       perPersonPerMinute: { type: 'integer', minimum: 1, maximum: 120 }, maxRounds: { type: 'integer', minimum: 1, maximum: 12 },
-      maxToolCallsPerRound: { type: 'integer', minimum: 1, maximum: 20 }, turnTimeoutMs: { type: 'integer', minimum: 5000, maximum: 600_000 } } },
+      maxToolCallsPerRound: { type: 'integer', minimum: 1, maximum: 20 }, turnTimeoutMs: { type: 'integer', minimum: 5000, maximum: 600_000 },
+      turnTimeoutMsByChannel: { type: 'object', additionalProperties: false, properties: Object.fromEntries(['teams', 'web', 'mail', 'mcp', 'schedule'].map(k => [k, { type: 'integer', minimum: 5000, maximum: 600_000 }])) } } },
     autonomy: AUTONOMY_RULES, welcome: { type: ['string', 'null'], maxLength: 2000 },
     terms: { type: 'object', additionalProperties: str(200) },
     timezone: { type: 'string', format: 'time-zone' }, locale: str(16, 2),

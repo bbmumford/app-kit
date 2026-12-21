@@ -7,7 +7,7 @@
 //   (refused, not stored, never sent to the model).
 // - The turn: persona, rules and skill instructions from the definitions; the reasoning tier for multi-step asks.
 // - Output is neutral (text, cards, citations, step-up) through `emit`; the channel renders it.
-import type { Caller, CardAction, CardInput, CardModel, KitErrorCode, Plan, PlanOffer, StepSettlement, ToolSource, TurnContext, TurnOutput } from '@bbmumford/bot-contracts';
+import type { Budgets, Caller, CardAction, CardInput, CardModel, ChannelKind, KitErrorCode, Plan, PlanOffer, StepSettlement, ToolSource, TurnContext, TurnOutput } from '@bbmumford/bot-contracts';
 import { friendlyMessage, agentPrincipal } from '@bbmumford/bot-contracts';
 import { newId, type AuditSink, type ClaimStore, type KeyValueStore, type Telemetry } from '@bbmumford/core';
 import { cancelPlan, propose, repairStale, runStep, settleStep, skipStep, type EngineEnv, type EngineResult, type PlanStore, type Turn } from './engine.js';
@@ -17,7 +17,7 @@ import { ModelError, type ChatMessage, type ModelPort } from './model.js';
 import { fillTerms, needsPlanning, systemPrompt, trimHistory } from './prompt.js';
 import { admits, createToolRouter, type ToolRouter } from './router.js';
 import { assistantTools, catalogueLines, openPlanLines } from './tools.js';
-import { runTurn, type TurnResult } from './turn.js';
+import { runTurn, TURN_TEXT, type TurnResult } from './turn.js';
 
 /** The person's roles and groups for the agent's own policy, and the name and e-mail a channel didn't carry (display and
  *  mail only: never an identity decision). */
@@ -87,6 +87,11 @@ export interface Agent {
 }
 
 const say = async (emit: Emit, text: string) => { await emit({ type: 'text', text, final: true }); await emit({ type: 'done', reply: text }); };
+
+/** How long a turn on this channel may take: the channel's own limit, else the agent's. */
+export function turnTimeoutFor(b: Pick<Budgets, 'turnTimeoutMs' | 'turnTimeoutMsByChannel'>, channel: ChannelKind): number {
+  return b.turnTimeoutMsByChannel?.[channel] ?? b.turnTimeoutMs;
+}
 
 export function createAgent(o: AgentOptions): Agent {
   const now = o.now ?? Date.now;
@@ -190,17 +195,22 @@ export function createAgent(o: AgentOptions): Agent {
           onDirect: async (entry, _input, ok) => { await o.audit.write({ correlationId: turn.correlationId, who: `user:${personKey(c)}`, via: c.agent, roles: c.roles, op: entry.id, decision: ok ? 'done' : 'failed' }); },
           onStepUp: async (claims, reason) => { await emit({ type: 'stepUp', claims: claims ?? '', reason }); }
         });
+        // The turn's time: at the deadline the model call in flight is abandoned and no further step starts (a tool already
+        // running finishes: a confirmed write is never cut off).
+        const clock = new AbortController();
+        const timer = setTimeout(() => clock.abort(), turnTimeoutFor(a.budgets, turn.channel.kind));
         const r = await runTurn({
           model: o.model, tier: needsPlanning(text) && a.model.reasoning ? 'reasoning' : 'chat', maxTokens: a.model.maxTokens ?? 1500,
           ...(a.model.temperature !== undefined ? { temperature: a.model.temperature } : {}), ...(a.model.effort !== undefined ? { effort: a.model.effort } : {}),
           system, history: trimHistory(history as ChatMessage[], a.memory.maxChars), tools, maxRounds: a.budgets.maxRounds, maxToolCallsPerRound: a.budgets.maxToolCallsPerRound,
           emit, memory: (role, line) => o.memory.append(a.key, turn.channel.conversationId, personKey(c), [{ role, content: line }]),
-          metric: (name, data) => o.telemetry.event(name, { agent: a.key, correlationId: turn.correlationId, ...data })
-        }, text, images);
+          metric: (name, data) => o.telemetry.event(name, { agent: a.key, correlationId: turn.correlationId, ...data }),
+          signal: clock.signal, timedOutText: turn.channel.kind === 'teams' ? TURN_TEXT.timedOutInTeams : TURN_TEXT.timedOut
+        }, text, images).finally(() => clearTimeout(timer));
         if (r.citations.length) await emit({ type: 'citations', citations: r.citations });
         if (r.reply) await emit({ type: 'text', text: r.reply, final: true });
         await emit({ type: 'done', reply: r.reply });
-        o.telemetry.event('agent.turn', { agent: key, channel: turn.channel.kind, outcome: 'answered', rounds: r.rounds, tools: r.calls.length, cards: r.cards, ms: now() - t0, bundle: d.version, correlationId: turn.correlationId });
+        o.telemetry.event('agent.turn', { agent: key, channel: turn.channel.kind, outcome: r.timedOut ? 'timeout' : 'answered', rounds: r.rounds, tools: r.calls.length, cards: r.cards, ms: now() - t0, bundle: d.version, correlationId: turn.correlationId });
         return r;
       } catch (err) {
         const code: KitErrorCode = err instanceof ModelError ? (err.code === 'model_refused' ? 'model_unavailable' : err.code) : 'internal';
