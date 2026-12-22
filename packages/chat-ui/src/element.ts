@@ -36,7 +36,12 @@ const CSS = `
 .step{border-top:1px solid var(--kit-border,#ddd);padding-top:8px;margin-top:8px}.actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
 button{font:inherit;padding:6px 12px;border-radius:var(--kit-radius,6px);border:1px solid var(--kit-border,#ccc);background:var(--kit-button,#fff);color:inherit;cursor:pointer}
 button.positive{background:var(--kit-positive,#1a7f37);color:var(--kit-on-positive,#fff)}button.destructive{background:var(--kit-destructive,#b42318);color:var(--kit-on-destructive,#fff)}
-form{display:flex;gap:8px;padding:var(--kit-space,12px);border-top:1px solid var(--kit-border,#ddd)}textarea{flex:1;font:inherit;resize:none;min-height:2.5em}
+form{display:flex;gap:8px;align-items:flex-end;padding:var(--kit-space,12px);border-top:1px solid var(--kit-border,#ddd)}
+textarea,input{font:inherit;font-size:max(16px,1em);color:inherit;background:var(--kit-field,var(--kit-surface,#fff));border:1px solid var(--kit-border,#ccc);border-radius:var(--kit-radius,6px);padding:8px 10px;box-sizing:border-box}
+textarea{flex:1;resize:none;min-height:2.5em;line-height:1.4;max-height:calc(6 * 1.4em + 18px);overflow-y:auto}
+.typed{display:block;width:100%;margin-top:8px}
+button,input,textarea{min-height:var(--kit-target,auto)}button{min-width:var(--kit-target,auto)}
+button:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px solid var(--kit-focus,currentColor);outline-offset:1px}
 table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:2px 6px;border-bottom:1px solid var(--kit-border,#eee)}
 `;
 
@@ -78,9 +83,13 @@ export function defineChatElement(tag = 'kit-chat'): void {
       const box = h('textarea') as HTMLTextAreaElement;
       box.placeholder = this.host?.placeholder ?? 'Ask a question';
       box.setAttribute('aria-label', 'Message');
+      box.rows = 1;
+      // the box grows with its text, to about six lines, then scrolls (the cap is in the CSS)
+      const grow = () => { box.style.height = 'auto'; box.style.height = `${box.scrollHeight + 2}px`; };
+      box.addEventListener('input', grow);
       const send = h('button', 'positive', 'Send') as HTMLButtonElement; send.type = 'submit';
       form.append(box, send);
-      form.addEventListener('submit', ev => { ev.preventDefault(); const t = box.value.trim(); if (t && !this.state.busy) { box.value = ''; void this.say(t); } });
+      form.addEventListener('submit', ev => { ev.preventDefault(); const t = box.value.trim(); if (t && !this.state.busy) { box.value = ''; grow(); void this.say(t); } });
       box.addEventListener('keydown', ev => { if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); form.requestSubmit(); } });
       this.log.setAttribute('role', 'log'); this.log.setAttribute('aria-live', 'polite');
       this.root.replaceChildren(style, this.log, form);
@@ -166,7 +175,7 @@ export function defineChatElement(tag = 'kit-chat'): void {
         for (const l of b.lines ?? []) d.append(h('div', 'subtle', l));
         if (b.note) d.append(h('div', 'subtle', b.note));
         let typed: HTMLInputElement | undefined;
-        if (b.phrase) { typed = h('input') as HTMLInputElement; typed.setAttribute('aria-label', `Type ${b.phrase} to confirm`); typed.placeholder = `Type ${b.phrase} to confirm`; d.append(typed); }
+        if (b.phrase) { typed = h('input', 'typed') as HTMLInputElement; typed.setAttribute('aria-label', `Type ${b.phrase} to confirm`); typed.placeholder = `Type ${b.phrase} to confirm`; d.append(typed); }
         if (b.actions?.length) d.append(this.buttons(b.actions, typed));
         return d;
       }
