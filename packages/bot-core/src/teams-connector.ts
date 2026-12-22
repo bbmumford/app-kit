@@ -60,7 +60,7 @@ export interface Activity {
   from?: { id?: string; name?: string; aadObjectId?: string };
   recipient?: { id?: string; name?: string };
   conversation?: { id?: string; conversationType?: string; tenantId?: string; name?: string; isGroup?: boolean };
-  channelData?: { tenant?: { id?: string }; team?: { id?: string }; channel?: { id?: string } };
+  channelData?: { tenant?: { id?: string }; team?: { id?: string }; channel?: { id?: string }; eventType?: string };
   entities?: { type?: string; mentioned?: { id?: string }; timezone?: string; locale?: string }[];
   attachments?: { contentType?: string; contentUrl?: string; name?: string; content?: unknown }[];
   value?: unknown;
@@ -70,6 +70,55 @@ export interface Activity {
 }
 
 export const conversationIdOf = (raw: string): string => raw.split(';messageid=')[0] ?? raw;
+
+/** A post at the top of a Teams channel, its edit or its delete, as resource-specific consent delivers them. */
+export interface ChannelPost {
+  kind: 'post' | 'edit' | 'delete';
+  team: string; channel: string; messageId: string;
+  /** Who posted, from the verified activity (Teams sets from.aadObjectId). */
+  poster: { oid: string; name?: string } | null;
+  at: string;
+  /** The post as Teams sends it (HTML); none for a delete. */
+  html?: string;
+  /** Its pictures (PNG or JPEG), to fetch with downloadPictures. */
+  pictures: { name?: string; contentType: string; url: string; auth: 'bot' | 'none' }[];
+}
+
+const PICTURE_HOSTS = /(^|\.)(botframework\.com|trafficmanager\.net|asm\.skype\.com|teams\.microsoft\.com)$/i;
+
+/**
+ * Pure: the channel post an activity is (a new root post, an edit of one, a delete of one), or null: a reply in a
+ * thread, anything outside a channel, the bot's own messages and every other activity are not channel posts.
+ */
+export function channelPostOf(a: Activity, appIds: string[]): ChannelPost | null {
+  if (a.conversation?.conversationType !== 'channel' || !a.id) return null;
+  const kind = a.type === 'message' ? 'post'
+    : a.type === 'messageUpdate' && (a.channelData?.eventType === 'editMessage' || a.channelData?.eventType === 'undeleteMessage') ? 'edit'
+    : a.type === 'messageDelete' && a.channelData?.eventType === 'softDeleteMessage' ? 'delete' : null;
+  if (!kind) return null;
+  const root = /;messageid=(\d+)$/.exec(String(a.conversation.id ?? ''));
+  if (root && root[1] !== String(a.id)) return null;                                 // a reply in a thread
+  const from = a.from?.id ?? '';
+  if (appIds.some(x => from === `28:${x}`)) return null;                              // the bot's own
+  const team = a.channelData?.team?.id ?? '', channel = a.channelData?.channel?.id ?? conversationIdOf(String(a.conversation.id ?? ''));
+  if (!team || !/^19:[A-Za-z0-9_.@-]{6,200}$/.test(channel)) return null;
+  const oid = a.from?.aadObjectId?.toLowerCase();
+  const html = kind === 'delete' ? undefined
+    : String((a.attachments ?? []).find(x => x.contentType === 'text/html' && typeof x.content === 'string')?.content ?? a.text ?? '');
+  const pictures: ChannelPost['pictures'] = [];
+  if (kind !== 'delete') for (const x of a.attachments ?? []) {
+    const type = String(x.contentType ?? '').toLowerCase();
+    if (/^image\/(png|jpeg)$/.test(type) && x.contentUrl) {
+      try { const u = new URL(x.contentUrl); if (u.protocol === 'https:' && PICTURE_HOSTS.test(u.hostname)) pictures.push({ ...(x.name ? { name: x.name } : {}), contentType: type, url: x.contentUrl, auth: 'bot' }); } catch { /* not a URL */ }
+    } else if (type === 'application/vnd.microsoft.teams.file.download.info' && x.content && typeof (x.content as { downloadUrl?: unknown }).downloadUrl === 'string') {
+      const c = x.content as { downloadUrl: string; fileType?: string };
+      const ft = String(c.fileType ?? '').toLowerCase(), ct = ft === 'png' ? 'image/png' : ft === 'jpg' || ft === 'jpeg' ? 'image/jpeg' : '';
+      try { const u = new URL(c.downloadUrl); if (ct && u.protocol === 'https:' && /\.sharepoint\.com$/i.test(u.hostname)) pictures.push({ ...(x.name ? { name: x.name } : {}), contentType: ct, url: u.toString(), auth: 'none' }); } catch { /* not a URL */ }
+    }
+  }
+  return { kind, team, channel, messageId: String(a.id), poster: oid ? { oid, ...(a.from?.name ? { name: a.from.name } : {}) } : null,
+    at: String(a.timestamp ?? new Date().toISOString()), ...(html !== undefined ? { html } : {}), pictures };
+}
 
 const toKind = (t: TeamsConversation['teamsKind']): ConversationKind => (t === 'personal' ? 'personal' : t === 'channel' ? 'channel' : 'group');
 
@@ -133,6 +182,8 @@ export interface ConnectorClient {
   typing(c: TeamsConversation): Promise<void>;
   /** A 1:1 conversation with a person by Entra object id (never the "8:orgid:" MRI, never a UPN). */
   createPersonal(serviceUrl: string, botId: string, tenantId: string, oid: string): Promise<string>;
+  /** Bytes from Teams (a picture in a post), with the bot's token, at most maxBytes. */
+  download(url: string, maxBytes: number): Promise<Uint8Array>;
 }
 
 /** Teams' answers as the kit's codes: blocked, not installed, gone, busy. */
@@ -159,6 +210,7 @@ export function createConnectorClient(o: { http: HttpClient; tokens?: TokenProvi
     async update(c, id, activity) { await req('PUT', `${conv(c)}/${encodeURIComponent(id)}`, { type: 'message', id, ...activity }); },
     async delete(c, id) { await req('DELETE', `${conv(c)}/${encodeURIComponent(id)}`); },
     async typing(c) { await req('POST', conv(c), { type: 'typing' }).catch(() => undefined); },
+    async download(url, maxBytes) { return o.http.request<Uint8Array>({ method: 'GET', url, scope, binary: { maxBytes }, retry: { max: 1 } }); },
     async createPersonal(serviceUrl, botId, tenantId, oid) {
       const r = await req<{ id?: string }>('POST', `${base({ serviceUrl })}/v3/conversations`, { bot: { id: botId }, members: [{ id: oid }], channelData: { tenant: { id: tenantId } }, isGroup: false, tenantId });
       return String(r?.id ?? '');
@@ -167,3 +219,17 @@ export function createConnectorClient(o: { http: HttpClient; tokens?: TokenProvi
 }
 
 export type { ConversationId };
+
+/** A post's pictures as data: at most `max` of at most `maxBytes` each; a picture that can't be read is left out. */
+export async function downloadPictures(post: ChannelPost, connector: Pick<ConnectorClient, 'download'>, http: { request<T>(r: { method: string; url: string; binary: { maxBytes: number } }): Promise<T> },
+  o: { max: number; maxBytes: number }): Promise<{ name?: string; contentType: string; base64: string }[]> {
+  const out: { name?: string; contentType: string; base64: string }[] = [];
+  for (const p of post.pictures) {
+    if (out.length >= o.max) break;
+    try {
+      const bytes = p.auth === 'bot' ? await connector.download(p.url, o.maxBytes) : await http.request<Uint8Array>({ method: 'GET', url: p.url, binary: { maxBytes: o.maxBytes } });
+      if (bytes.length) out.push({ ...(p.name ? { name: p.name } : {}), contentType: p.contentType, base64: Buffer.from(bytes).toString('base64') });
+    } catch { /* an unreadable picture is left out */ }
+  }
+  return out;
+}

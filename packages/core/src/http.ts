@@ -5,7 +5,7 @@ import type { TokenProvider } from './tokens.js';
 
 /** The part of `fetch` the kit uses, so tests and other runtimes can bring their own. */
 export type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal }) =>
-  Promise<{ status: number; headers: { get(name: string): string | null }; text(): Promise<string> }>;
+  Promise<{ status: number; headers: { get(name: string): string | null }; text(): Promise<string>; arrayBuffer?(): Promise<ArrayBuffer> }>;
 
 export type HttpCode =
   | 'invalid_input' | 'unauthorized' | 'forbidden' | 'not_found' | 'conflict' | 'precondition_failed' | 'too_large'
@@ -45,6 +45,8 @@ export interface HttpRequest {
   /** Retries on these statuses (default 429 and 503), at most `max` times (default 1). */
   retry?: { max: number; on?: number[] };
   signal?: AbortSignal;
+  /** Read the answer as bytes (a Uint8Array), at most this many; a larger answer is refused. */
+  binary?: { maxBytes: number };
 }
 export interface HttpResponse<T> { status: number; headers: Record<string, string>; body: T }
 
@@ -144,6 +146,12 @@ export function createHttpClient(o: HttpClientOptions): HttpClient {
     req.signal?.addEventListener('abort', onAbort, { once: true });
     try {
       const res = await doFetch(req.url, { method: req.method.toUpperCase(), headers, ...(body !== undefined ? { body } : {}), signal: ctl.signal });
+      if (req.binary) {
+        if (!res.arrayBuffer) throw new HttpError({ status: 0, code: 'upstream_rejected', message: 'This client cannot read bytes', retryable: false });
+        const bytes = new Uint8Array(await res.arrayBuffer());
+        if (bytes.length > req.binary.maxBytes) throw new HttpError({ status: res.status, code: 'upstream_rejected', message: `${host} answered more than ${req.binary.maxBytes} bytes`, retryable: false });
+        return { status: res.status, headers: { 'content-type': res.headers.get('content-type') ?? '' }, body: bytes };
+      }
       const text = await res.text();
       const out: Record<string, string> = {};
       for (const h of ['content-type', 'retry-after', 'etag', 'location', 'www-authenticate', 'mcp-session-id', 'x-ms-continuation-nextpartitionkey', 'x-ms-continuation-nextrowkey']) {

@@ -12,7 +12,7 @@ import { attachment, formValues, typedOf, type RenderOptions } from '@bbmumford/
 import { newId, type ClaimStore, type KeyValueStore, type Telemetry } from '@bbmumford/core';
 import type { InboundAuthenticator } from './teams-auth.js';
 import type { TeamsSso } from './teams-sso.js';
-import { connectorError, normalise, type Activity, type ConnectorClient, type TeamsConversation, type TeamsConversationStore } from './teams-connector.js';
+import { channelPostOf, connectorError, normalise, type Activity, type ChannelPost, type ConnectorClient, type TeamsConversation, type TeamsConversationStore } from './teams-connector.js';
 
 export type Emit = (o: TurnOutput) => Promise<void>;
 export type PlanVerb = 'plan.run' | 'plan.skip' | 'plan.cancel' | 'plan.refresh';
@@ -58,6 +58,12 @@ export interface TeamsChannelOptions {
   groupChats?: { requireMention: boolean };
   /** A conversation more than one person reads (default: a channel or a group chat). */
   isShared?: (c: TeamsConversation) => boolean;
+  /**
+   * Every root post, edit and delete in a channel of a team that granted the app resource-specific consent, before the
+   * mention filter (an app that hands a channel's posts to another app). `reply` answers in the post's thread. A post
+   * that also mentions the agent is then answered as usual.
+   */
+  channelPosts?: (post: ChannelPost, reply: (text: string) => Promise<void>) => Promise<void>;
   telemetry: Telemetry;
   now?: () => number;
 }
@@ -185,6 +191,13 @@ export function createTeamsChannel(o: TeamsChannelOptions): TeamsChannel {
   async function run(job: TeamsJob): Promise<void> {
     const n = normalise(job.activity, o.appIds);
     const c = (await o.conversations.get(n.conversation.conversationId)) ?? n.conversation;
+    const cp = o.channelPosts ? channelPostOf(job.activity, o.appIds) : null;
+    if (cp) {
+      const reply = async (text: string) => { await o.connector.send(c, { text, textFormat: 'markdown' }, cp.messageId); };
+      await o.channelPosts!(cp, reply).catch(e => o.telemetry.exception(e, { where: 'teams.channelPost', correlationId: job.correlationId }));
+      o.telemetry.event('channel.post', { channel: 'teams', kind: cp.kind, correlationId: job.correlationId });
+    }
+    if (n.event.type === 'ignored') return;
     const turn = turnOf(job, n);
     const emit = emitter(c, turn);
     const ev = n.event;
@@ -263,7 +276,9 @@ export function createTeamsChannel(o: TeamsChannelOptions): TeamsChannel {
       const n = normalise(a, o.appIds);
       const convId = n.conversation.conversationId;
       const correlationId = newId('cid', 9);
-      if (a.id && !(await o.claims.claim(`activity:${convId}:${a.id}`, 86_400))) {
+      // An edit or a delete carries the message's own id, so its key also names its kind and time (each is new).
+      const dedupe = a.type === 'messageUpdate' || a.type === 'messageDelete' ? `activity:${convId}:${a.type}:${a.id}:${a.timestamp ?? ''}` : `activity:${convId}:${a.id}`;
+      if (a.id && !(await o.claims.claim(dedupe, 86_400))) {
         o.telemetry.event('channel.activity', { channel: 'teams', type: a.type, outcome: 'duplicate', ms: now() - t0 });
         return a.type === 'invoke' ? { status: 200, body: { statusCode: 200, type: 'application/vnd.microsoft.activity.message', value: 'Already on it.' } } : { status: 200 };
       }
@@ -271,7 +286,8 @@ export function createTeamsChannel(o: TeamsChannelOptions): TeamsChannel {
       if (n.event.type === 'uninstalled') await o.conversations.markRemoved(convId, 'uninstalled');
       else if (convId && n.conversation.serviceUrl) await o.conversations.upsert({ ...n.conversation, ...(n.event.type === 'installed' ? { installedAt: new Date(now()).toISOString() } : {}) });
       o.telemetry.event('channel.activity', { channel: 'teams', type: a.type, kind: n.conversation.teamsKind, outcome: n.event.type === 'ignored' ? 'ignored' : 'accepted', correlationId, ms: now() - t0 });
-      if (n.event.type === 'ignored') return a.type === 'invoke' ? { status: 200, body: { statusCode: 200, type: 'application/vnd.microsoft.activity.message', value: '' } } : { status: 200 };
+      const channelPost = !!o.channelPosts && !!channelPostOf(a, o.appIds);
+      if (n.event.type === 'ignored' && !channelPost) return a.type === 'invoke' ? { status: 200, body: { statusCode: 200, type: 'application/vnd.microsoft.activity.message', value: '' } } : { status: 200 };
       const job: TeamsJob = { activity: a, correlationId, receivedAt: new Date(now()).toISOString() };
       if (o.queue) await o.queue.enqueue(job); else await run(job).catch(e => o.telemetry.exception(e, { where: 'teams.run', correlationId }));
       return a.type === 'invoke' ? { status: 200, body: { statusCode: 200, type: 'application/vnd.microsoft.activity.message', value: 'Working on it…' } } : { status: 200 };

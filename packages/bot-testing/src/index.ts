@@ -47,7 +47,10 @@ export function fakeIssuer(o: { endorsements?: string[]; now?: () => number } = 
 // ---- the Bot Connector ----
 
 export interface FakeConnector extends ConnectorClient {
-  sent: { conversationId: string; activity: Record<string, unknown>; id: string }[];
+  sent: { conversationId: string; activity: Record<string, unknown>; id: string; replyToId?: string }[];
+  /** URLs downloaded with the bot's token; each answers `bytes` (default three bytes). */
+  downloads: string[];
+  bytes: Uint8Array;
   updated: { conversationId: string; id: string; activity: Record<string, unknown> }[];
   deleted: string[];
   typing: (c: TeamsConversation) => Promise<void>;
@@ -66,9 +69,10 @@ export function fakeConnector(): FakeConnector {
       { error: { code: f.subCode ?? (f.status === 400 ? 'BadArgument' : f.status === 403 ? 'ForbiddenOperationException' : 'Error') } });
   };
   return {
-    sent, updated, deleted,
+    sent, updated, deleted, downloads: [] as string[], bytes: new Uint8Array([1, 2, 3]),
     failNext(status, subCode) { fail = { status, ...(subCode ? { subCode } : {}) }; },
-    async send(c, activity) { maybeFail(); const id = `act-${++n}`; sent.push({ conversationId: c.conversationId, activity, id }); return id; },
+    async send(c, activity, replyToId) { maybeFail(); const id = `act-${++n}`; sent.push({ conversationId: c.conversationId, activity, id, ...(replyToId ? { replyToId } : {}) }); return id; },
+    async download(url) { this.downloads.push(url); return this.bytes; },
     async update(c, id, activity) { maybeFail(); updated.push({ conversationId: c.conversationId, id, activity }); },
     async delete(_c, id) { maybeFail(); deleted.push(id); },
     async typing() { /* recorded nowhere */ },
