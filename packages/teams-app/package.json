@@ -1,6 +1,6 @@
 {
   "name": "@bbmumford/teams-app",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "Teams app definition to manifest, validate, zip, publish decided by catalog read-back, install upgrades and availability plan; dry-run by default.",
   "license": "MIT",
   "type": "module",

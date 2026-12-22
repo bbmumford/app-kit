@@ -1,5 +1,9 @@
 # @bbmumford/chat-ui
 
+## 0.9.1
+
+- Fields: the message box and the typed-confirmation field take the host's `--kit-field` colours, its border and radius, at 16px or more (no zoom on iOS); the typed field is full width. Keyboard focus shows a ring (`--kit-focus`). Buttons and fields reach the host's `--kit-target` size (set it to 44px on touch screens). The message box grows with its text to about six lines, then scrolls.
+
 ## 0.9.0
 
 - `ChatHost.stepUp(claims, reason)`: a step-up challenge goes to the host's own sign-in; when it resolves true the chat sends the last message or press again (`handOverStepUp`). Without it, the chat shows the reason and the host calls `stepUpDone()`, as before.
