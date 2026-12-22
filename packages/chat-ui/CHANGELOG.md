@@ -1,5 +1,9 @@
 # @bbmumford/chat-ui
 
+## 0.10.0
+
+- Released with the kit; no changes in this package.
+
 ## 0.9.1
 
 - Fields: the message box and the typed-confirmation field take the host's `--kit-field` colours, its border and radius, at 16px or more (no zoom on iOS); the typed field is full width. Keyboard focus shows a ring (`--kit-focus`). Buttons and fields reach the host's `--kit-target` size (set it to 44px on touch screens). The message box grows with its text to about six lines, then scrolls.

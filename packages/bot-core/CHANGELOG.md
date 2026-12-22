@@ -1,5 +1,9 @@
 # @bbmumford/bot-core
 
+## 0.10.0
+
+- `channelPosts(post, reply)` on `createTeamsChannel`: every root post, edit and delete in a channel of a team that granted the app resource-specific consent, before the mention filter, with a reply in the post's thread (a post that mentions the agent is still answered). `channelPostOf` reads one from an activity; an edit or a delete is never taken for a repeat of its post. `downloadPictures` fetches a post's PNG and JPEG pictures; `ConnectorClient.download` reads bytes with the bot's token.
+
 ## 0.9.1
 
 - Released with the kit; no changes in this package.

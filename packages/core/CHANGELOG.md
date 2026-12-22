@@ -1,5 +1,9 @@
 # @bbmumford/core
 
+## 0.10.0
+
+- `HttpRequest.binary: { maxBytes }`: the answer as bytes (a Uint8Array), refused past the cap.
+
 ## 0.9.1
 
 - Released with the kit; no changes in this package.
