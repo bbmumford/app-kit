@@ -1,5 +1,9 @@
 # @bbmumford/bot-testing
 
+## 0.11.0
+
+- Released with the kit; no changes in this package.
+
 ## 0.10.0
 
 - `fakeConnector` records `download` calls (`downloads`, answering `bytes`) and a send's `replyToId`.
