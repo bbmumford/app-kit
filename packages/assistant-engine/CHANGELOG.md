@@ -1,5 +1,9 @@
 # @bbmumford/assistant-engine
 
+## 0.11.1
+
+- Released with the kit; no changes in this package.
+
 ## 0.11.0
 
 - An app's agent words from its hub, moved here from the agent apps so they share one copy: `hubBundleProblems` (an app's hub-bundle settings), `overlay` (the hub's persona, rules, welcome and skills laid over the image's bundle; what the agent may reach stays the app's) and `hubDefinitions` (the loader around it). The hub's `welcome` replaces the image's ("" means none; absent, or longer than a definition holds, keeps the image's, said once as `bundle.welcome`). `welcomeOf(bundle)` gives the welcome a new conversation hears, with the agent's terms filled in.
