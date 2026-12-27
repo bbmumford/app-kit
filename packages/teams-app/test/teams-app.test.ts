@@ -1,6 +1,6 @@
 import { inflateRawSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import { contentHash, crc32, lint, nextVersion, packageApp, publish, type CatalogPort, type TeamsAppDefinition } from '../src/index.js';
+import { buildManifest, contentHash, crc32, lint, nextVersion, packageApp, publish, type CatalogPort, type TeamsAppDefinition } from '../src/index.js';
 
 const png = (w: number, h: number) => { const b = Buffer.alloc(33); Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(b); b.writeUInt32BE(w, 16); b.writeUInt32BE(h, 20); return b; };
 const def: TeamsAppDefinition = {
@@ -17,6 +17,19 @@ describe('teams app', () => {
     expect(lint({ ...def, copilot: { declarativeAgent: {} } }).errors[0]).toMatch(/read-only/);
     expect(lint({ ...def, rsc: ['ChatMessage.Read.Chat'], staticTabs: [] }).warnings).toHaveLength(2);
     expect(lint({ ...def, validDomains: ['*.test'] }).errors).toHaveLength(1);
+  });
+
+  it('offers commands and asks for permissions as the definition says (none at all included), and as before when it says nothing', () => {
+    const commands = [{ title: 'What can you do?', description: 'What it helps with' }];
+    const plain = buildManifest({ ...def, bot: { ...def.bot!, commands } }) as { bots: { commandLists: { scopes: string[] }[] }[]; permissions: string[] };
+    expect(plain.bots[0]!.commandLists[0]!.scopes).toEqual(['personal', 'groupChat']);              // every scope the bot has
+    expect(plain.permissions).toEqual(['identity', 'messageTeamMembers']);
+    const kept = buildManifest({ ...def, bot: { ...def.bot!, commands, commandScopes: ['personal'] }, permissions: ['identity'] }) as typeof plain;
+    expect(kept.bots[0]!.commandLists[0]!.scopes).toEqual(['personal']);
+    expect(kept.permissions).toEqual(['identity']);
+    expect(lint({ ...def, bot: { ...def.bot!, commandScopes: ['team'] } }).errors).toEqual(['bot.commandScopes must be some of the bot\'s own scopes']);
+    expect(buildManifest({ ...def, permissions: [] })).not.toHaveProperty('permissions');          // none, as a package without the field
+    expect(lint({ ...def, permissions: [] }).errors).toEqual([]);
   });
 
   it('packages a zip whose files read back, and checks the icons', () => {

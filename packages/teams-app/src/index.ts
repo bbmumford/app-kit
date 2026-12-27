@@ -15,7 +15,11 @@ export interface TeamsAppDefinition {
   description: { short: string; full: string };
   developer: { name: string; websiteUrl: string; privacyUrl: string; termsOfUseUrl: string };
   accentColor: string;
-  bot?: { botId: string; scopes: ('personal' | 'groupChat' | 'team')[]; commands?: { title: string; description: string }[]; supportsFiles?: boolean; isNotificationOnly?: boolean };
+  bot?: {
+    botId: string; scopes: ('personal' | 'groupChat' | 'team')[]; commands?: { title: string; description: string }[]; supportsFiles?: boolean; isNotificationOnly?: boolean;
+    /** Where the commands are offered (default: every scope the bot has). Each must be one of the bot's scopes. */
+    commandScopes?: ('personal' | 'groupChat' | 'team')[];
+  };
   composeExtensions?: unknown[];
   /** A personal tab is needed for a left-rail pin from a setup policy. */
   staticTabs?: { entityId: string; name: string; contentUrl?: string; websiteUrl?: string; scopes: ['personal'] }[];
@@ -26,8 +30,12 @@ export interface TeamsAppDefinition {
   /** A custom engine agent next to a bot has stopped 1:1 chats delivering; a declarative agent beside a bot makes its chat read-only. */
   copilot?: false | { declarativeAgent?: unknown; customEngineAgent?: boolean };
   validDomains: string[];
+  /** The app's device permissions (default: identity and messageTeamMembers); an empty list means none (no permissions field). */
+  permissions?: ('identity' | 'messageTeamMembers')[];
 }
 
+/** The permissions a package carries when its definition names none. */
+export const DEFAULT_PERMISSIONS: readonly ('identity' | 'messageTeamMembers')[] = ['identity', 'messageTeamMembers'];
 export const MANIFEST_SCHEMA = 'https://developer.microsoft.com/json-schemas/teams/v1.25/MicrosoftTeams.schema.json';
 /**
  * Channel readiness. Since late 2026 the Teams catalogue refuses a team-scoped bot without it ("Update your manifest to
@@ -43,20 +51,21 @@ export function buildManifest(d: TeamsAppDefinition): Record<string, unknown> {
     developer: d.developer, name: { short: d.name.short, full: d.name.full ?? d.name.short }, description: d.description,
     icons: { color: 'color.png', outline: 'outline.png' }, accentColor: d.accentColor,
     ...(d.bot ? { bots: [{ botId: d.bot.botId, scopes: d.bot.scopes, supportsFiles: !!d.bot.supportsFiles, isNotificationOnly: !!d.bot.isNotificationOnly,
-      ...(d.bot.commands?.length ? { commandLists: [{ scopes: d.bot.scopes, commands: d.bot.commands }] } : {}) }] } : {}),
+      ...(d.bot.commands?.length ? { commandLists: [{ scopes: d.bot.commandScopes ?? d.bot.scopes, commands: d.bot.commands }] } : {}) }] } : {}),
     ...(d.composeExtensions?.length ? { composeExtensions: d.composeExtensions } : {}),
     ...(d.staticTabs?.length ? { staticTabs: d.staticTabs } : {}),
     ...(d.webApplicationInfo ? { webApplicationInfo: d.webApplicationInfo } : {}),
     ...(d.rsc?.length ? { authorization: { permissions: { resourceSpecific: d.rsc.map(name => ({ name, type: 'Application' })) } } } : {}),
     ...(d.copilot && d.copilot.declarativeAgent ? { copilotAgents: { declarativeAgents: [d.copilot.declarativeAgent] } } : {}),
     ...(d.copilot && d.copilot.customEngineAgent && d.bot ? { copilotAgents: { customEngineAgents: [{ type: 'bot', id: d.bot.botId }] } } : {}),
-    permissions: ['identity', 'messageTeamMembers'], validDomains: d.validDomains
+    ...((d.permissions ?? DEFAULT_PERMISSIONS).length ? { permissions: [...(d.permissions ?? DEFAULT_PERMISSIONS)] } : {}), validDomains: d.validDomains
   };
 }
 
 export function lint(d: TeamsAppDefinition): { errors: string[]; warnings: string[] } {
   const errors: string[] = [], warnings: string[] = [];
   if (!/^\d+\.\d+\.\d+$/.test(d.version)) errors.push('version must be major.minor.patch');
+  if (d.bot?.commandScopes && (!d.bot.commandScopes.length || d.bot.commandScopes.some(x => !d.bot!.scopes.includes(x)))) errors.push('bot.commandScopes must be some of the bot\'s own scopes');
   if (d.name.short.length > 30) errors.push('name.short is over 30 characters');
   if ((d.name.full ?? '').length > 100) errors.push('name.full is over 100 characters');
   if (d.description.short.length > 80) errors.push('description.short is over 80 characters');
