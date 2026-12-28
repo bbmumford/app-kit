@@ -1,5 +1,9 @@
 # @bbmumford/assistant-engine
 
+## 0.11.4
+
+- A hub agent's skill references in the hub's own form, `agent-skill:<key>` with an optional `@<version>`, now find their skills (`hubSkillKey`). The overlay looked for a skill keyed with the prefix, found none and kept the image's skill, so the hub's skill words never applied. Bare keys read as before; another kind's reference (a hub code skill) names no skill the app runs.
+
 ## 0.11.3
 
 - A skill's exclusion (`!pattern`) takes a tool out whether it names the tool's bare name or its whole id (`<connection>/<tool>`), whichever form the pattern that let the tool in used: `['desk/*', '!delete_ticket']` no longer offers `desk/delete_ticket`. The hub reads what a skill names the same way.
