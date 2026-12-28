@@ -1,5 +1,9 @@
 # @bbmumford/bot-contracts
 
+## 0.11.3
+
+- Released with the kit; no changes in this package.
+
 ## 0.11.2
 
 - An agent's rule may be up to 2000 characters (was 1000), and its rules together up to 16000: `AGENT_RULE_MAX`, `AGENT_RULES_MAX_CHARS`, and `agentRulesProblems` for what the schema can't say (the rules together, at `/rules`). The hub's agent kind has the same limits.

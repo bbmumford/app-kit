@@ -1,6 +1,6 @@
 {
   "name": "@bbmumford/bot-core",
-  "version": "0.11.2",
+  "version": "0.11.3",
   "description": "The channels: Teams (Bot Connector, single sign-on), web chat, e-mail in and out (Azure Communication Services), the agent as an MCP server, schedules, and notices updated in place.",
   "license": "MIT",
   "type": "module",
@@ -22,9 +22,9 @@
     "build": "tsc -b"
   },
   "dependencies": {
-    "@bbmumford/bot-contracts": "0.11.2",
-    "@bbmumford/core": "0.11.2",
-    "@bbmumford/bot-cards": "0.11.2",
-    "@bbmumford/mcp": "0.11.2"
+    "@bbmumford/bot-contracts": "0.11.3",
+    "@bbmumford/core": "0.11.3",
+    "@bbmumford/bot-cards": "0.11.3",
+    "@bbmumford/mcp": "0.11.3"
   }
 }

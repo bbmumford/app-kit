@@ -1,5 +1,9 @@
 # @bbmumford/bot-core
 
+## 0.11.3
+
+- Released with the kit; no changes in this package.
+
 ## 0.11.2
 
 - Released with the kit; no changes in this package.

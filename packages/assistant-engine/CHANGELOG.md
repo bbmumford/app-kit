@@ -1,5 +1,9 @@
 # @bbmumford/assistant-engine
 
+## 0.11.3
+
+- A skill's exclusion (`!pattern`) takes a tool out whether it names the tool's bare name or its whole id (`<connection>/<tool>`), whichever form the pattern that let the tool in used: `['desk/*', '!delete_ticket']` no longer offers `desk/delete_ticket`. The hub reads what a skill names the same way.
+
 ## 0.11.2
 
 - `checkDefinitions` also refuses an agent whose rules are over 16000 characters together, so a signed bundle over it is refused (the last good stays) and an image's own definitions over it don't start.
