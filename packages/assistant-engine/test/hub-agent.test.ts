@@ -5,7 +5,7 @@ import { generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { memoryStore, memoryTelemetry, staticTokens, type FetchLike, type HubBundleKey, type HubBundleState } from '@bbmumford/core';
 import type { AgentBundle } from '@bbmumford/bot-contracts';
-import { hubBundleProblems, hubDefinitions, overlay, welcomeOf, HUB_WELCOME_MAX, type HubBundleSettings } from '../src/index.js';
+import { hubBundleProblems, hubDefinitions, hubSkillKey, overlay, welcomeOf, HUB_WELCOME_MAX, type HubBundleSettings } from '../src/index.js';
 
 const HUB = 'https://hub.riverbend.example';
 const CLIENT = 'app:00000000-0000-4000-8000-0000000000e1';
@@ -87,6 +87,19 @@ describe('the agent from Service Hub', () => {
     expect(bundle.skills.find(s => s.key === 'parts-desk')).toEqual(img.skills.find(s => s.key === 'parts-desk'));
     expect(bundle.agentDefinition.skills.filter(k => k === 'tickets')).toHaveLength(1);
     expect(bundle.version).toBe(NOW);
+  });
+
+  it('reads skill references in the hub\'s own form, "agent-skill:<key>[@<version>]", as it reads bare keys', async () => {
+    expect(['agent-skill:tickets', 'agent-skill:parts@2', 'tickets', 'parts@2', 'ai-skill:triage', 'agent-skill:', 'Agent-Skill:x', 'type:tickets'].map(hubSkillKey))
+      .toEqual(['tickets', 'parts', 'tickets', 'parts', null, null, null, null]);
+    const bare = defsWith(() => ({ status: 200, body: signed([agentDef(), ...skillDefs]) }));
+    const hubForm = defsWith(() => ({ status: 200, body: signed([agentDef({ skills: ['agent-skill:tickets', 'agent-skill:parts@2', 'ai-skill:triage'] }), ...skillDefs]) }));
+    await bare.d.refresh();
+    await hubForm.d.refresh();
+    expect(hubForm.d.current().source).toBe('hub');
+    expect(hubForm.d.current().bundle.skills).toEqual(bare.d.current().bundle.skills);
+    expect(hubForm.d.current().bundle.agentDefinition.skills).toEqual(bare.d.current().bundle.agentDefinition.skills);
+    expect(hubForm.d.current().bundle.skills.find(s => s.key === 'tickets')?.instructions).toBe('Work the queue.\n\nUse the desk tools.');
   });
 
   it('turns a skill off when the hub publishes it switched off, and the agent off when the hub does', async () => {

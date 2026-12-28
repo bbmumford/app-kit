@@ -61,6 +61,15 @@ export function welcomeOf(bundle: AgentBundle): string | null {
 }
 interface HubSkillBody { purpose?: string; instructions?: string; asks?: string[]; tools?: string[]; enabled?: boolean }
 
+/**
+ * The skill key an agent's skill reference names: the hub writes "agent-skill:<key>", with an optional "@<version>",
+ * and a bare "<key>[@<version>]" is read the same way. Any other reference (a hub code skill, "ai-skill:…") names no
+ * skill the app runs, so it gives null.
+ */
+export function hubSkillKey(ref: string): string | null {
+  return /^(?:agent-skill:)?([a-z][a-z0-9-]{1,63})(?:@[0-9]+)?$/.exec(ref)?.[1] ?? null;
+}
+
 /** The image's bundle with what the hub owns laid over it (see the top of this file). */
 export function overlay(local: AgentBundle, state: HubBundleState | null, clock: { nowMs?: number; maxAgeMs?: number } = {}): AgentBundle {
   if (!state) return local;
@@ -71,7 +80,8 @@ export function overlay(local: AgentBundle, state: HubBundleState | null, clock:
   const body = (agent?.body ?? {}) as HubAgentBody;
   if (typeof body.persona !== 'string' || !body.persona.trim()) return off(local);
   const hubSkills: SkillDefinition[] = (body.skills ?? []).flatMap(ref => {
-    const key = ref.split('@')[0]!;
+    const key = typeof ref === 'string' ? hubSkillKey(ref) : null;
+    if (!key) return [];
     const d = p.definitions.find(x => x.kind === 'agent-skill' && x.key === key);
     const s = d?.body as HubSkillBody | undefined;
     if (!d || !s || typeof s.instructions !== 'string') return [];
