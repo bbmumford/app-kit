@@ -202,7 +202,7 @@ export function createAgent(o: AgentOptions): Agent {
         ];
         const system = systemPrompt({
           persona: fillTerms(a.persona, a.terms), name: a.title, rules: a.rules.map(r => fillTerms(r, a.terms)),
-          skills: carried.map(s => ({ title: s.title, instructions: fillTerms(s.instructions, a.terms) })), catalogue: catalogueLines(port.entries, { untrusted }), hostNotes,
+          skills: carried.map(s => ({ title: s.title, instructions: fillTerms(s.instructions, a.terms) })), catalogue: catalogueLines(port.entries, { untrusted, shared: turn.channel.shared }), hostNotes,
           ...(routed ? { routed: {
             tools: toolLines(port.entries.filter(x => belongs(x, carried))),
             otherSkills: skills.filter(s => !routed.keys.includes(s.key)).map(s => ({ title: s.title, ...(s.purpose ? { purpose: fillTerms(s.purpose, a.terms) } : {}) }))
@@ -216,7 +216,7 @@ export function createAgent(o: AgentOptions): Agent {
         // A private tool asked for in a shared chat: its card goes to the person's 1:1 chat, or it isn't drafted at all.
         const isPrivate = (plan: { steps: { capability: string }[] }) => turn.channel.shared && plan.steps.some(s => port.entries.find(x => x.id === s.capability)?.private);
         const tools = (routed ? routedTools : assistantTools)({
-          entries: port.entries, caps: port, caller: c, untrusted,
+          entries: port.entries, caps: port, caller: c, untrusted, shared: turn.channel.shared,
           onUntrusted: async () => { state = { ...state, untrusted: true }; await keepState(conv, c, state); },
           onTouched: entry => { for (const s of skills) if (skillAdmits(entry.id, entry.name, s.tools)) touched.add(s.key); },
           propose: async steps => {

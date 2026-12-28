@@ -579,6 +579,41 @@ describe('what a turn carries, and the safety rules', () => {
     expect(routeSkills({ skills: [{ key: 'a', title: 'Alpha' }, { key: 'b', title: 'Beta' }, { key: 'c', title: 'Gamma' }], text: 'alpha beta gamma' }).keys).toEqual(['a', 'b']);
   });
 
+  it('in a shared chat a private change never runs at once: it is proposed to the person\'s 1:1, with no notice in the chat', async () => {
+    const ops = createToolSource({ key: 'ops', kind: 'tool-pack', receipts, tools: [
+      { spec: { name: 'ack_alert', title: 'Acknowledge an alert', description: 'Mark it seen.', risk: 'internal', confirm: 'none', private: true,
+          input: { type: 'object', required: ['alert'], properties: { alert: { type: 'string', title: 'Alert' } } } },
+        async run() { return { ok: true }; } }] });
+    const b: AgentBundle = { ...bundle({ skills: ['alerts'], toolSources: [{ connection: 'ops', allow: ['*'] }] }),
+      skills: [{ key: 'alerts', title: 'Alerts', instructions: 'Alerts.', tools: ['ops/*'], enabled: true }] };
+    const shared = (text: string): TurnContext => ({ ...turnOf(text), channel: { ...turnOf(text).channel, conversationKind: 'channel', shared: true } });
+    const make = (script: ChatOut[], toolContext: 'full' | 'routed' = 'full') => {
+      const rec = recording(script);
+      const agent = createAgent({ definitions: { current: () => ({ bundle: b, source: 'image', loadedAt: '' }) }, sources: new Map([['ops', ops]]), model: rec.model,
+        plans: kvPlanStore(memoryStore(), memoryClaimStore()), memory: kvMemoryStore({ history: memoryStore(), notes: memoryStore(), personDays: 90 }), claims: memoryClaimStore(),
+        telemetry: memoryTelemetry(), audit: memoryAudit(), reachPrivately: async () => true, toolContext, who: { resolve: async () => ({ roles: ['technician'], groups: [] }) } });
+      return { agent, seen: rec.seen };
+    };
+    // full: no function for it in the shared chat; proposed, and the card goes to the 1:1 only
+    const f = make([call('propose', { steps: [{ capability: 'ops/ack_alert', input: { alert: 'A1' } }] })]);
+    const out = collect();
+    await f.agent.respond(shared('ack A1'), out.emit);
+    expect(f.seen[0]!.tools).not.toContain('ack_alert');
+    expect(f.seen[0]!.system).toContain('ops/ack_alert');
+    expect(out.out.filter(x => x.type === 'card').map(x => [(x as { card: CardModel }).card.kind, (x as { private?: boolean }).private ?? false])).toEqual([['plan', true]]);
+    // routed: use_tool says "propose it", and nothing shows in the chat
+    const r = make([call('use_tool', { id: 'ops/ack_alert', input: { alert: 'A1' } }), reply('It needs a card.')], 'routed');
+    const out2 = collect();
+    await r.agent.respond(shared('ack A1'), out2.emit);
+    expect(r.seen[1]!.tool[0]).toMatch(/propose/i);
+    expect(cards(out2.out)).toEqual([]);
+    // in the person's own chat it runs at once and says so, labelled by the input's own title
+    const own = make([call('ack_alert', { alert: 'A1' }), reply('Done.')]);
+    const out3 = collect();
+    await own.agent.respond(turnOf('ack A1'), out3.emit);
+    expect(cards(out3.out)).toEqual([{ kind: 'notice', tone: 'done', title: 'Acknowledge an alert', facts: [{ label: 'Alert', value: 'A1' }] }]);
+  });
+
   it('routed turns carry a small, fixed tool set however many tools a person has', async () => {
     const sourceOf = (key: string, n: number) => createToolSource({ key, kind: 'tool-pack', receipts, tools: Array.from({ length: n }, (_, i) => ({
       spec: { name: `${key}_tool_${i}`, title: `${key} tool ${i}`, description: `Reads the ${key} figure number ${i} for a branch, a date range and a product group. `.repeat(3), risk: 'read' as const, confirm: 'none' as const,

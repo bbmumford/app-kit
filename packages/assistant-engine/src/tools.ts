@@ -18,13 +18,16 @@ import { words } from './context.js';
 import { PLAN_LIMITS, type CapabilityPort, type EngineResult, type StepCall } from './engine.js';
 import type { AgentTool, AgentToolResult } from './turn.js';
 
-/** Runs at once: a read, or a change the agent may make at once (`act`) that needs no confirmation. */
-export const runsAtOnce = (e: ToolEntry): boolean => e.risk === 'read' || (e.autonomy === 'act' && e.confirm === 'none');
+/** Runs at once: a read, or a change the agent may make at once (`act`) that needs no confirmation. In a shared chat a
+ *  private tool never does: its done notice would show its input there, so it is proposed and its card goes to the
+ *  person's own 1:1 chat. */
+export const runsAtOnce = (e: ToolEntry, o: { shared?: boolean } = {}): boolean =>
+  e.risk === 'read' || (e.autonomy === 'act' && e.confirm === 'none' && !(o.shared && e.private));
 
 /** The lines the model sees for what it may propose; after a read of someone else's words, the changes that would
  *  otherwise run at once too. */
-export function catalogueLines(entries: readonly ToolEntry[], o: { untrusted?: boolean } = {}): string {
-  return entries.filter(e => e.risk !== 'read' && (o.untrusted || !runsAtOnce(e))).map(e =>
+export function catalogueLines(entries: readonly ToolEntry[], o: { untrusted?: boolean; shared?: boolean } = {}): string {
+  return entries.filter(e => e.risk !== 'read' && (o.untrusted || !runsAtOnce(e, o))).map(e =>
     `- ${e.id}: ${e.title}. ${e.description}${e.autonomy === 'shadow' ? ' (in trial: shown only)' : e.confirm !== 'none' ? ' (the person confirms on its card)' : ''}`).join('\n');
 }
 
@@ -34,8 +37,10 @@ export const toolLines = (entries: readonly ToolEntry[]): string => entries.map(
 /** The card a change that ran at once posts (act and notify): its title and the input's plain values, none it redacts. */
 export function doneNotice(e: ToolEntry, input: Record<string, unknown>): CardModel {
   const hidden = new Set((e.redact ?? []).map(p => p.replace(/^\//, '')));
+  const props = (e.input.properties ?? {}) as Record<string, { title?: unknown }>;
+  const label = (k: string) => (typeof props[k]?.title === 'string' && props[k]!.title ? String(props[k]!.title) : k.replace(/[_-]/g, ' '));
   const facts = Object.entries(input).filter(([k, v]) => !hidden.has(k) && v !== null && v !== undefined && typeof v !== 'object' && String(v).trim())
-    .map(([k, v]) => ({ label: k.replace(/[_-]/g, ' '), value: String(v).slice(0, 300) }));
+    .map(([k, v]) => ({ label: label(k), value: String(v).slice(0, 300) }));
   return { kind: 'notice', tone: 'done', title: e.title, facts };
 }
 
@@ -53,6 +58,8 @@ export interface ToolDeps {
   onStepUp?(claims: string | null, reason: string): Promise<void>;
   /** The conversation has already read someone else's words (an earlier turn, a screenshot in this one). */
   untrusted?: boolean;
+  /** The chat is shared (a channel, a group chat): a private tool doesn't run at once in it (runsAtOnce). */
+  shared?: boolean;
   /** This turn read something that may carry someone else's words: the agent keeps that with the conversation. */
   onUntrusted?(): Promise<void>;
   /** A tool was used or described ('routed'): the agent keeps its skills for the next turn. */
@@ -121,7 +128,7 @@ export function assistantTools(d: ToolDeps): AgentTool[] {
   // A change that runs at once is a function only while the conversation is trusted; once this turn reads someone
   // else's words, calling it puts it on a card instead (and that ends the turn, as propose does).
   if (!d.untrusted) {
-    for (const e of d.entries.filter(x => x.risk !== 'read' && runsAtOnce(x))) {
+    for (const e of d.entries.filter(x => x.risk !== 'read' && runsAtOnce(x, d))) {
       tools.push({
         name: e.fn, description: `${e.title}. ${e.description}`, input: e.input, terminal: true,
         async run(args) {
@@ -143,7 +150,7 @@ export function routedTools(d: ToolDeps): AgentTool[] {
   const byId = new Map(d.entries.map(e => [e.id, e]));
   const entryOf = (id: unknown): ToolEntry | null => (typeof id === 'string' ? byId.get(id) ?? d.entries.find(e => e.fn === id) ?? null : null);
   const notYours = (id: unknown) => `${String(id).slice(0, 200)} is not one of your tools.`;
-  const how = (e: ToolEntry) => (e.risk === 'read' || (runsAtOnce(e) && !run.untrusted()) ? 'use_tool' : 'propose');
+  const how = (e: ToolEntry) => (e.risk === 'read' || (runsAtOnce(e, d) && !run.untrusted()) ? 'use_tool' : 'propose');
   return [
     {
       name: 'find_tools', trusted: true, uses: () => null,
@@ -184,7 +191,7 @@ export function routedTools(d: ToolDeps): AgentTool[] {
         if (!v.ok) return { data: { error: `Invalid input for ${e.id}: ${v.problems.map(p => `${p.path || '/'} ${p.message}`).join('; ')}`, input: e.input } };
         const input = (v.value ?? {}) as Record<string, unknown>;
         if (e.risk === 'read') return run.read(e, input);
-        if (!runsAtOnce(e) || run.untrusted()) {
+        if (!runsAtOnce(e, d) || run.untrusted()) {
           return { data: { error: `${e.id} changes something and needs the person's confirmation here: propose it, as { capability: '${e.id}', input }.` } };
         }
         return run.act(e, input);
