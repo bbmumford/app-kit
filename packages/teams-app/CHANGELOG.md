@@ -1,5 +1,9 @@
 # @bbmumford/teams-app
 
+## 0.11.2
+
+- Released with the kit; no changes in this package.
+
 ## 0.11.1
 
 - `bot.commandScopes` and `permissions` on a definition: where its commands are offered (each one of the bot's scopes) and which permissions the app asks for (an empty list: none). Without them the package is as before (commands in every scope the bot has; identity and messageTeamMembers), so an app updated in place can keep its current package's choices.

@@ -1,6 +1,6 @@
 {
   "name": "@bbmumford/assistant-engine",
-  "version": "0.11.1",
+  "version": "0.11.2",
   "description": "The engine: the model reads or proposes, the proposer confirms, the engine runs, reads back and records. Turn loop, plans, tool router, policy, memory tiers, model fallback and daily budget, definition loader, evaluation runner.",
   "license": "MIT",
   "type": "module",
@@ -22,8 +22,8 @@
     "build": "tsc -b"
   },
   "dependencies": {
-    "@bbmumford/bot-contracts": "0.11.1",
-    "@bbmumford/core": "0.11.1",
-    "@bbmumford/mcp": "0.11.1"
+    "@bbmumford/bot-contracts": "0.11.2",
+    "@bbmumford/core": "0.11.2",
+    "@bbmumford/mcp": "0.11.2"
   }
 }

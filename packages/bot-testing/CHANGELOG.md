@@ -1,5 +1,9 @@
 # @bbmumford/bot-testing
 
+## 0.11.2
+
+- Released with the kit; no changes in this package.
+
 ## 0.11.1
 
 - Released with the kit; no changes in this package.

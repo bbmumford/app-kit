@@ -1,5 +1,9 @@
 # @bbmumford/assistant-engine
 
+## 0.11.2
+
+- `checkDefinitions` also refuses an agent whose rules are over 16000 characters together, so a signed bundle over it is refused (the last good stays) and an image's own definitions over it don't start.
+
 ## 0.11.1
 
 - Released with the kit; no changes in this package.
