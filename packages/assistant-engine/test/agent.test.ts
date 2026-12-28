@@ -4,7 +4,7 @@ import type { AgentBundle, Caller, CardModel, ConversationId, EntraObjectId, Ten
 import { canonicalJson, HttpError, memoryAudit, memoryClaimStore, memoryStore, memoryTelemetry, signEs256, type Jwk } from '@bbmumford/core';
 import { createReceipts, createToolSource, outcome } from '@bbmumford/mcp';
 import {
-  allowedBy, checkCase, compareScores, createAgent, createDefinitionLoader, createModel, createToolRouter, kvBudgetStore, kvMemoryStore, kvPlanStore,
+  allowedBy, checkCase, checkDefinitions, compareScores, createAgent, createDefinitionLoader, createModel, createToolRouter, kvBudgetStore, kvMemoryStore, kvPlanStore,
   looksLikeSecret, memoryToolSource, type ChatOut, type LlmClient, type ModelPort
 } from '../src/index.js';
 
@@ -383,6 +383,20 @@ describe('definition loader', () => {
     expect((await l2.init()).source).toBe('disk');
     expect(await l2.refresh()).toBe('unavailable');
     expect(telemetry.events.map(e => e.name)).toContain('definitions.refused');
+  });
+
+  it('takes a rule of 1106 characters, and refuses one over 2000 or rules over 16000 together, keeping the last good', async () => {
+    const rules = (length: number, count: number) => Array.from({ length: count }, (_, i) => String.fromCharCode(97 + i).repeat(length));
+    expect(checkDefinitions(bundle({ rules: rules(1106, 1) }))).toEqual({ ok: true });
+    expect(checkDefinitions(bundle({ rules: rules(2000, 8) }))).toEqual({ ok: true });
+    expect(checkDefinitions(bundle({ rules: rules(2001, 1) }))).toEqual({ ok: false, reason: 'agent/rules/0 is too long (max 2000 characters)' });
+    expect(checkDefinitions(bundle({ rules: rules(2000, 9) }))).toEqual({ ok: false, reason: 'agent/rules are 18000 characters together (max 16000)' });
+    expect(() => createDefinitionLoader({ agent: 'helper', fetch: async () => null, key: () => jwk, store: { read: async () => null, write: async () => undefined }, defaults: bundle({ rules: rules(2000, 9) }) }))
+      .toThrow('The in-image definitions are invalid: agent/rules are 18000 characters together');
+    const l = createDefinitionLoader({ agent: 'helper', fetch: async () => sign(bundle({ rules: rules(2000, 9) }, 2)), key: () => jwk, store: { read: async () => null, write: async () => undefined }, defaults: bundle({ rules: rules(1106, 1) }) });
+    expect((await l.init()).source).toBe('image');
+    expect(await l.refresh()).toBe('refused');
+    expect(l.current().bundle.agentDefinition.rules).toEqual(rules(1106, 1));
   });
 });
 

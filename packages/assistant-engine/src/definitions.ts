@@ -4,7 +4,8 @@
 // the agent: it runs on the last good bundle, or on the defaults shipped in its image. Kill switches are data:
 // `enabled: false` on the agent, a skill, a tool source or a single tool takes effect on the next poll.
 import {
-  AGENT_DEFINITION_SCHEMA, CONNECTION_DEFINITION_SCHEMA, HOST_PROFILE_SCHEMA, SKILL_DEFINITION_SCHEMA, type AgentBundle, type SignedBundle
+  AGENT_DEFINITION_SCHEMA, agentRulesProblems, CONNECTION_DEFINITION_SCHEMA, HOST_PROFILE_SCHEMA, SKILL_DEFINITION_SCHEMA, type AgentBundle,
+  type SignedBundle
 } from '@bbmumford/bot-contracts';
 import { canonicalJson, validate, verifyEs256, type Jwk, type Telemetry } from '@bbmumford/core';
 
@@ -39,11 +40,13 @@ export function checkBundle(s: SignedBundle, agent: string, key: (epoch: number)
   return checkDefinitions(b);
 }
 
-/** Every definition in a bundle against its schema (also used for the in-image defaults). */
+/** Every definition in a bundle against its schema, and the agent's rules against their limit together (also used for
+ * the in-image defaults). */
 export function checkDefinitions(b: AgentBundle): BundleCheck {
   const problems: string[] = [];
   const add = (what: string, r: ReturnType<typeof validate>) => { if (!r.ok) problems.push(...r.problems.slice(0, 5).map(p => `${what}${p.path} ${p.message}`)); };
   add('agent', validate(AGENT_DEFINITION_SCHEMA, b.agentDefinition));
+  for (const p of agentRulesProblems(b.agentDefinition)) problems.push(`agent${p.path} ${p.message}`);
   for (const s of b.skills ?? []) add(`skill ${s.key}`, validate(SKILL_DEFINITION_SCHEMA, s));
   for (const c of b.connections ?? []) add(`connection ${c.key}`, validate(CONNECTION_DEFINITION_SCHEMA, c));
   for (const h of b.hosts ?? []) add(`host ${h.key}`, validate(HOST_PROFILE_SCHEMA, h));

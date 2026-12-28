@@ -149,11 +149,19 @@ const PATTERNS: JsonSchema = { type: 'array', minItems: 1, maxItems: 200, items:
 const AUTONOMY_RULES: JsonSchema = { type: 'array', maxItems: 200, items: { type: 'object', required: ['tool', 'level'], properties: {
   tool: str(128), scope: str(128), level: { enum: ['shadow', 'propose', 'act'] } } } };
 
+/**
+ * An agent's rules go into every prompt whole, so one rule may be long (a guide item kept word for word) but all of them
+ * together may not: each is at most AGENT_RULE_MAX characters, and all of them at most AGENT_RULES_MAX_CHARS. The hub's
+ * agent kind has the same two limits, so a definition it accepts is accepted here.
+ */
+export const AGENT_RULE_MAX = 2000;
+export const AGENT_RULES_MAX_CHARS = 16_000;
+
 export const AGENT_DEFINITION_SCHEMA: JsonSchema = {
   type: 'object',
   required: ['key', 'title', 'persona', 'rules', 'audience', 'channels', 'skills', 'toolSources', 'model', 'memory', 'budgets', 'timezone', 'locale', 'runtime', 'enabled'],
   properties: {
-    key: KEY, title: str(80), persona: str(8000), rules: { type: 'array', maxItems: 50, items: str(1000) }, audience: AUDIENCE,
+    key: KEY, title: str(80), persona: str(8000), rules: { type: 'array', maxItems: 50, items: str(AGENT_RULE_MAX) }, audience: AUDIENCE,
     channels: { type: 'array', maxItems: 20, items: { type: 'object', required: ['connection', 'host'], properties: {
       connection: str(64), host: str(64), enabled: { type: 'boolean' },
       routes: { type: 'object', additionalProperties: { type: 'array', maxItems: 50, items: str(256) } } } } },
@@ -179,6 +187,19 @@ export const AGENT_DEFINITION_SCHEMA: JsonSchema = {
     runtime: { enum: ['external', 'hub'] }, enabled: { type: 'boolean' }
   }
 };
+
+/**
+ * What the agent schema can't say: its rules together longer than AGENT_RULES_MAX_CHARS. Read by the bundle check next
+ * to the schema; the problem names `/rules`, as the hub's agent kind does. Anything that isn't a list of strings is the
+ * schema's to refuse, so it counts here as nothing.
+ */
+export function agentRulesProblems(d: { rules?: unknown } | null | undefined): { path: string; code: string; message: string }[] {
+  const rules: unknown[] = Array.isArray(d?.rules) ? d.rules : [];
+  const chars = rules.reduce<number>((n, r) => n + (typeof r === 'string' ? r.length : 0), 0);
+  return chars > AGENT_RULES_MAX_CHARS
+    ? [{ path: '/rules', code: 'rules-too-long', message: `are ${chars} characters together (max ${AGENT_RULES_MAX_CHARS})` }]
+    : [];
+}
 
 export const SKILL_DEFINITION_SCHEMA: JsonSchema = {
   type: 'object',

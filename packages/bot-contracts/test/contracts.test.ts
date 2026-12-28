@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { schemaProblems, validate } from '@bbmumford/core';
 import { regexProblem } from '@bbmumford/core';
 import {
-  AGENT_DEFINITION_SCHEMA, CONNECTION_DEFINITION_SCHEMA, confirmFor, defaultAutonomy, friendlyMessage, HOST_PROFILE_SCHEMA, kitError,
-  maxRisk, parsePersonId, riskOf, SKILL_DEFINITION_SCHEMA, type AgentDefinition, type TenantId
+  AGENT_DEFINITION_SCHEMA, AGENT_RULE_MAX, AGENT_RULES_MAX_CHARS, agentRulesProblems, CONNECTION_DEFINITION_SCHEMA, confirmFor, defaultAutonomy,
+  friendlyMessage, HOST_PROFILE_SCHEMA, kitError, maxRisk, parsePersonId, riskOf, SKILL_DEFINITION_SCHEMA, type AgentDefinition, type TenantId
 } from '../src/index.js';
 
 const T = 'tenant' as TenantId;
@@ -63,5 +63,23 @@ describe('definition schemas', () => {
     const bad = validate(AGENT_DEFINITION_SCHEMA, { ...exampleAgent, toolSources: [{ connection: 'x', allow: ['*'], raise: { a: 'external' } }], extra: 1 });
     expect(bad.ok).toBe(false);
     expect(bad.problems.map(p => p.path)).toEqual(expect.arrayContaining(['/toolSources/0/raise/a', '/extra']));
+  });
+  it('hold an agent rule of up to 2000 characters, and its rules up to 16000 characters together', () => {
+    const withRules = (...lengths: number[]) => ({ ...exampleAgent, rules: lengths.map((n, i) => String.fromCharCode(97 + i).repeat(n)) });
+    expect([AGENT_RULE_MAX, AGENT_RULES_MAX_CHARS]).toEqual([2000, 16000]);
+    // a long guide item kept word for word
+    expect(validate(AGENT_DEFINITION_SCHEMA, withRules(1106, 593)).problems).toEqual([]);
+    expect(agentRulesProblems(withRules(1106, 593))).toEqual([]);
+    expect(validate(AGENT_DEFINITION_SCHEMA, withRules(2000)).problems).toEqual([]);
+    expect(validate(AGENT_DEFINITION_SCHEMA, withRules(2001)).problems.map(p => [p.path, p.code])).toEqual([['/rules/0', 'max-length']]);
+    // together: 16000 exactly is held, one character more is refused, by name, though every rule alone fits
+    const full = Array<number>(8).fill(2000);
+    expect(validate(AGENT_DEFINITION_SCHEMA, withRules(...full, 1)).problems).toEqual([]);
+    expect(agentRulesProblems(withRules(...full))).toEqual([]);
+    expect(agentRulesProblems(withRules(...full, 1))).toEqual([
+      { path: '/rules', code: 'rules-too-long', message: 'are 16001 characters together (max 16000)' }
+    ]);
+    expect(agentRulesProblems({ rules: 'not a list' })).toEqual([]);
+    expect(agentRulesProblems(null)).toEqual([]);
   });
 });
