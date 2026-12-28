@@ -53,7 +53,7 @@ export function toMcpTool(spec: ToolSpec): McpTool {
     description: `${spec.description}${confirms ? CONSEQUENTIAL_NOTE : ''}`,
     inputSchema: confirms ? { ...spec.input, type: 'object', properties: props } : spec.input,
     annotations: { title: spec.title, readOnlyHint: spec.risk === 'read', destructiveHint: confirms, idempotentHint: spec.risk === 'read', openWorldHint: isExternalRisk(spec.risk) },
-    _meta: { risk: spec.risk, confirm }
+    _meta: { risk: spec.risk, confirm, ...(spec.risk === 'read' && spec.trustedOutput ? { trustedOutput: true } : {}) }
   };
 }
 
@@ -78,7 +78,9 @@ export function fromMcpTool(t: McpTool): ToolSpec {
   return {
     name: t.name, title: t.title ?? t.annotations?.title ?? t.name, description: t.description.replace(CONSEQUENTIAL_NOTE, ''),
     input: { ...t.inputSchema, ...(t.inputSchema?.properties ? { properties: props } : {}), ...(t.inputSchema?.required ? { required: t.inputSchema.required.filter(r => r !== CONFIRMATION_ARG && r !== PHRASE_ARG) } : {}) },
-    risk, confirm: risk === 'read' ? 'none' : confirmFor(risk, confirmFromMcp(t))
+    risk, confirm: risk === 'read' ? 'none' : confirmFor(risk, confirmFromMcp(t)),
+    // Only a read may say its result carries no one else's words (`_meta.trustedOutput`); unsaid, it may.
+    ...(risk === 'read' && t._meta?.trustedOutput === true ? { trustedOutput: true } : {})
   };
 }
 

@@ -41,6 +41,10 @@ export interface ToolSpec {
   private?: boolean;
   /** Input paths never stored or logged (personal, secret). */
   redact?: string[];
+  /** A read whose result carries no one else's words (the person's own notes, the app's own figures). Any other read may
+   *  carry them, so after it a change that would run at once is proposed on a card instead, for the rest of the
+   *  conversation. */
+  trustedOutput?: boolean;
 }
 
 /** A tool as the agent offers it: its spec after the definition's allow-list, raises and autonomy. */

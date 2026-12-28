@@ -87,6 +87,7 @@ export function overlay(local: AgentBundle, state: HubBundleState | null, clock:
     if (!d || !s || typeof s.instructions !== 'string') return [];
     return [{
       key, title: d.title ?? key,
+      ...(s.purpose ? { purpose: s.purpose } : {}),
       instructions: s.purpose ? `${s.purpose}\n\n${s.instructions}` : s.instructions,
       ...(s.asks?.length ? { examples: s.asks } : {}),
       tools: s.tools ?? [],

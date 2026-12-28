@@ -23,18 +23,30 @@ export function storable(text: string): string {
 
 export interface PersonNote { id: string; text: string; at: string }
 
+/**
+ * What a conversation keeps besides its lines, read at the start of each turn:
+ * - `untrusted`: it has read something someone else wrote (a tool's result, a screenshot), so from then on nothing that
+ *   changes anything runs at once in it: it is proposed on a card;
+ * - `recentSkills`: the skills whose tools the last turns used or described (newest last), so a follow-up keeps them.
+ */
+export interface ConversationState { untrusted?: boolean; recentSkills?: string[][] }
+
 export interface MemoryStore {
   history(agent: string, conversationId: string, person: string, o: { maxRows: number; maxChars: number; maxAgeDays: number }): Promise<ChatMessage[]>;
   append(agent: string, conversationId: string, person: string, rows: ChatMessage[]): Promise<void>;
   notes(agent: string, person: string): Promise<PersonNote[]>;
   remember(agent: string, person: string, text: string): Promise<PersonNote>;
   forget(agent: string, person: string, noteId?: string): Promise<number>;
+  /** The conversation's state (see ConversationState). A store without these two keeps it in the agent's own process. */
+  conversation?(agent: string, conversationId: string, person: string): Promise<ConversationState>;
+  keepConversation?(agent: string, conversationId: string, person: string, state: ConversationState): Promise<void>;
 }
 
 interface Row { m: ChatMessage; at: number }
 
-/** Memory on a key-value store. Conversation rows expire after `conversationDays`, notes after `personDays` from last use. */
-export function kvMemoryStore(o: { history: KeyValueStore<{ rows: Row[] }>; notes: KeyValueStore<{ notes: PersonNote[]; used: number }>; personDays: number; now?: () => number; maxRowsKept?: number }): MemoryStore {
+/** Memory on a key-value store. Conversation rows expire after `conversationDays`, notes after `personDays` from last use;
+ *  a conversation's state is kept with its rows. */
+export function kvMemoryStore(o: { history: KeyValueStore<{ rows: Row[]; state?: ConversationState }>; notes: KeyValueStore<{ notes: PersonNote[]; used: number }>; personDays: number; now?: () => number; maxRowsKept?: number }): MemoryStore {
   const now = o.now ?? Date.now;
   const hkey = (a: string, c: string, p: string) => `h:${a}:${c}:${p}`;
   const nkey = (a: string, p: string) => `n:${a}:${p}`;
@@ -57,7 +69,13 @@ export function kvMemoryStore(o: { history: KeyValueStore<{ rows: Row[] }>; note
       return v.rows.filter(r => r.at >= since).slice(-lim.maxRows).map(r => r.m);
     },
     async append(a, c, p, rows) {
-      await update(o.history, hkey(a, c, p), cur => ({ rows: [...(cur?.rows ?? []), ...rows.map(m => ({ m: clean(m), at: now() }))].slice(-(o.maxRowsKept ?? 60)) }));
+      await update(o.history, hkey(a, c, p), cur => ({ ...(cur?.state ? { state: cur.state } : {}), rows: [...(cur?.rows ?? []), ...rows.map(m => ({ m: clean(m), at: now() }))].slice(-(o.maxRowsKept ?? 60)) }));
+    },
+    async conversation(a, c, p) {
+      return (await o.history.get(hkey(a, c, p)))?.value.state ?? {};
+    },
+    async keepConversation(a, c, p, state) {
+      await update(o.history, hkey(a, c, p), cur => ({ rows: cur?.rows ?? [], state }));
     },
     async notes(a, p) {
       const v = live((await o.notes.get(nkey(a, p)))?.value ?? null);

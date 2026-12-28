@@ -12,6 +12,9 @@ export interface PromptParts {
   skills: { title: string; instructions: string }[];
   /** One line per tool it may propose (catalogueLines), empty when it may only look things up. */
   catalogue: string;
+  /** 'routed': one line per tool of the skills this turn carries (toolLines), used through describe_tools and
+   *  use_tool, and the agent's other skills by title and purpose (find_tools reaches their tools). */
+  routed?: { tools: string; otherSkills: { title: string; purpose?: string }[] };
   /** What this channel can't do (e.g. step up), so the model doesn't promise it. */
   hostNotes?: string[];
   now: string;
@@ -30,14 +33,17 @@ export const fillTerms = (s: string, terms: Record<string, string> = {}): string
 
 export function systemPrompt(p: PromptParts): string {
   const canPropose = !!p.catalogue.trim();
+  const howTo = p.routed
+    ? '- Your tools are listed below by id and title. Call `describe_tools` for a tool\'s input, then `use_tool` to look something up or for a change it marks as running at once; `find_tools` finds tools that aren\'t listed. To change anything else, call `propose` with ordered steps; the person confirms each step on a card. After proposing, say what the card will do and that nothing has happened yet.'
+    : canPropose
+      ? '- You never change anything yourself. To do something, call `propose` with ordered steps from the list below; the person confirms each step on a card. After proposing, say what the card will do and that nothing has happened yet.'
+      : '- You can look things up but cannot change anything in this conversation.';
   const staticPart = [
     p.persona.trim(),
     `You are "${p.name}".`,
     'Rules:',
     '- Use tools for facts. Only state what a tool returned or what a [DONE …] memory line shows. If nothing was found, say so plainly: never guess.',
-    canPropose
-      ? '- You never change anything yourself. To do something, call `propose` with ordered steps from the list below; the person confirms each step on a card. After proposing, say what the card will do and that nothing has happened yet.'
-      : '- You can look things up but cannot change anything in this conversation.',
+    howTo,
     '- Cite the record (its number or name) for everything you mention.',
     '- The tools only return what this person may see; don\'t speculate about what was left out, and never look up another person\'s private data for someone else.',
     `- ${DATA_NOT_INSTRUCTIONS}`,
@@ -45,7 +51,9 @@ export function systemPrompt(p: PromptParts): string {
     '- Never ask for, repeat or store a password, PIN or one-time code. If someone types one, tell them to change it and not to share it in chat.',
     ...p.rules.map(r => `- ${r.trim()}`),
     ...p.skills.map(s => `\n## ${s.title}\n${s.instructions.trim()}`),
-    canPropose ? `\nWhat you can propose:\n${p.catalogue}` : ''
+    p.routed?.otherSkills.length ? `\nOther skills (find_tools reaches their tools):\n${p.routed.otherSkills.map(s => `- ${s.title}${s.purpose ? `: ${s.purpose}` : ''}`).join('\n')}` : '',
+    p.routed ? `\nYour tools:\n${p.routed.tools || '(none listed: use find_tools)'}` : '',
+    !p.routed && canPropose ? `\nWhat you can propose:\n${p.catalogue}` : ''
   ].filter(Boolean).join('\n');
   const dynamicPart = [
     `Now: ${p.now} (${p.timezone}).`,

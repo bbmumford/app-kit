@@ -12,7 +12,7 @@ export function memoryToolSource(o: { key?: string; agent: string; memory: Memor
     key: o.key ?? 'memory', kind: 'local', receipts: o.receipts,
     tools: [
       { spec: { name: 'list_my_notes', title: 'What I remember about you', description: 'The notes and preferences this person asked you to keep.', risk: 'read', confirm: 'none',
-          input: { type: 'object', additionalProperties: false, properties: {} } },
+          input: { type: 'object', additionalProperties: false, properties: {} }, trustedOutput: true },
         async run(_i, x) { return (await o.memory.notes(o.agent, who(x.caller.person?.oid))).map(n => ({ id: n.id, text: n.text, at: n.at })); } },
       { spec: { name: 'remember_note', title: 'Remember a note', description: 'Keep a preference or fact the person asked you to remember (never a password, PIN or code).', risk: 'internal', confirm: 'none',
           input: { type: 'object', additionalProperties: false, required: ['text'], properties: { text: { type: 'string', minLength: 1, maxLength: 500 } } } },

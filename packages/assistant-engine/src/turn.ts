@@ -29,6 +29,9 @@ export interface AgentTool {
   terminal?: boolean;
   /** The result is the engine's own words (propose, plan lists), not data from people or systems: not fenced. */
   trusted?: boolean;
+  /** What a call counts as in the turn's calls (evaluation reads them): another tool's id (a tool run through this one),
+   *  or null for no use at all (looking up or describing tools). Unset: this tool's own name. */
+  uses?(args: Record<string, unknown>): string | null;
   run(args: Record<string, unknown>): Promise<AgentToolResult>;
 }
 
@@ -141,7 +144,8 @@ export async function runTurn(d: TurnDeps, userText: string, images: { dataUrl: 
           } catch (e) { result = { error: (e as Error).message.slice(0, TURN_LIMITS.error) }; trusted = true; }
         }
       }
-      calls.push({ name: c.name, args, ok });
+      const counted = t?.uses ? t.uses(args) : c.name;
+      if (counted !== null) calls.push({ name: counted, args, ok });
       d.metric('engine.tool', { name: c.name, ok, args: Object.keys(args).join(',') });
       const s = typeof result === 'string' ? result : JSON.stringify(result ?? null);
       const cut = s.length > TURN_LIMITS.toolOutput ? `${s.slice(0, TURN_LIMITS.toolOutput)}…(cut)` : s;

@@ -96,6 +96,9 @@ export interface EvaluationCase {
 export interface SkillDefinition {
   key: string;
   title: string;
+  /** What it helps with, in one line (at most 300 characters): read with its title and examples to pick the skills a
+   *  turn needs; never the instructions. */
+  purpose?: string;
   /** Model-facing instructions: when and how to use this skill's tools. */
   instructions: string;
   /** Example asks (for routing and evaluation). */
@@ -205,7 +208,7 @@ export const SKILL_DEFINITION_SCHEMA: JsonSchema = {
   type: 'object',
   required: ['key', 'title', 'instructions', 'tools', 'enabled'],
   properties: {
-    key: KEY, title: str(80), instructions: str(6000), examples: { type: 'array', maxItems: 50, items: str(500) },
+    key: KEY, title: str(80), purpose: str(300), instructions: str(6000), examples: { type: 'array', maxItems: 50, items: str(500) },
     tools: PATTERNS, audience: AUDIENCE, autonomy: AUTONOMY_RULES, enabled: { type: 'boolean' },
     evaluations: { type: 'array', maxItems: 100, items: { type: 'object', required: ['name', 'say'], properties: {
       name: str(120), say: str(2000), as: { type: 'array', items: str(64) },

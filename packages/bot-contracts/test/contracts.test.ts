@@ -82,4 +82,11 @@ describe('definition schemas', () => {
     expect(agentRulesProblems({ rules: 'not a list' })).toEqual([]);
     expect(agentRulesProblems(null)).toEqual([]);
   });
+  it('take a skill\'s purpose of up to 300 characters, apart from its instructions', () => {
+    const skill = { key: 'tickets', title: 'Tickets', instructions: 'Use the desk tools.', tools: ['desk/*'], enabled: true };
+    expect(validate(SKILL_DEFINITION_SCHEMA, { ...skill, purpose: 'Raise and follow help desk requests.' }).problems).toEqual([]);
+    expect(validate(SKILL_DEFINITION_SCHEMA, { ...skill, purpose: 'x'.repeat(300) }).problems).toEqual([]);
+    expect(validate(SKILL_DEFINITION_SCHEMA, { ...skill, purpose: 'x'.repeat(301) }).problems.map(p => p.path)).toEqual(['/purpose']);
+    expect(validate(SKILL_DEFINITION_SCHEMA, skill).problems).toEqual([]);
+  });
 });

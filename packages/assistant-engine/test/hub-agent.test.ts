@@ -82,7 +82,7 @@ describe('the agent from Service Hub', () => {
     expect(bundle.agentDefinition.audience).toEqual(img.agentDefinition.audience);
     expect(bundle.agentDefinition.model).toEqual(img.agentDefinition.model);
     // The hub's tickets skill replaces the image's; parts is added; the image's other skills stay.
-    expect(bundle.skills.filter(s => s.key === 'tickets')).toEqual([{ key: 'tickets', title: 'Tickets', instructions: 'Work the queue.\n\nUse the desk tools.', examples: ['my tickets'], tools: ['desk.tickets.*'], enabled: true }]);
+    expect(bundle.skills.filter(s => s.key === 'tickets')).toEqual([{ key: 'tickets', title: 'Tickets', purpose: 'Work the queue.', instructions: 'Work the queue.\n\nUse the desk tools.', examples: ['my tickets'], tools: ['desk.tickets.*'], enabled: true }]);
     expect(bundle.skills.find(s => s.key === 'parts')?.tools).toEqual(['desk.assets.read']);
     expect(bundle.skills.find(s => s.key === 'parts-desk')).toEqual(img.skills.find(s => s.key === 'parts-desk'));
     expect(bundle.agentDefinition.skills.filter(k => k === 'tickets')).toHaveLength(1);
@@ -100,6 +100,13 @@ describe('the agent from Service Hub', () => {
     expect(hubForm.d.current().bundle.skills).toEqual(bare.d.current().bundle.skills);
     expect(hubForm.d.current().bundle.agentDefinition.skills).toEqual(bare.d.current().bundle.agentDefinition.skills);
     expect(hubForm.d.current().bundle.skills.find(s => s.key === 'tickets')?.instructions).toBe('Work the queue.\n\nUse the desk tools.');
+  });
+
+  it('keeps a hub skill\'s purpose apart as well, for routing, while its instructions still open with it', async () => {
+    const { d } = defsWith(() => ({ status: 200, body: signed([agentDef(), ...skillDefs]) }));
+    await d.refresh();
+    expect(d.current().bundle.skills.find(s => s.key === 'tickets')).toMatchObject({ purpose: 'Work the queue.', instructions: 'Work the queue.\n\nUse the desk tools.' });
+    expect(d.current().bundle.skills.find(s => s.key === 'parts-desk')).not.toHaveProperty('purpose');
   });
 
   it('turns a skill off when the hub publishes it switched off, and the agent off when the hub does', async () => {

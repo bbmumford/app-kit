@@ -80,6 +80,15 @@ describe('tool specs ↔ MCP tools', () => {
     expect(fromMcpTool({ name: 'x', description: 'x', inputSchema: { type: 'object' } }).risk).toBe('destructive');
     expect(fromMcpTool({ name: 'x', description: 'x', inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } }).risk).toBe('read');
   });
+  it('carries a read that returns no one else\'s words (trustedOutput) both ways; any other read, or a write, never claims it', () => {
+    const spec = { name: 'my_notes', title: 'My notes', description: 'The person\'s own notes.', risk: 'read' as const, confirm: 'none' as const, input: { type: 'object' as const }, trustedOutput: true };
+    expect(toMcpTool(spec)._meta).toEqual({ risk: 'read', confirm: 'none', trustedOutput: true });
+    expect(fromMcpTool(toMcpTool(spec)).trustedOutput).toBe(true);
+    const { trustedOutput: _t, ...plain } = spec;
+    expect(toMcpTool(plain)._meta).toEqual({ risk: 'read', confirm: 'none' });
+    expect(fromMcpTool(toMcpTool(plain))).not.toHaveProperty('trustedOutput');
+    expect(fromMcpTool({ name: 'w', description: 'w', inputSchema: { type: 'object' }, _meta: { risk: 'internal', confirm: 'none', trustedOutput: true } })).not.toHaveProperty('trustedOutput');
+  });
 });
 
 describe('server and client', () => {

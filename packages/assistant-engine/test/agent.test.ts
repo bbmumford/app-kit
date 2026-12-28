@@ -5,7 +5,7 @@ import { canonicalJson, HttpError, memoryAudit, memoryClaimStore, memoryStore, m
 import { createReceipts, createToolSource, outcome } from '@bbmumford/mcp';
 import {
   allowedBy, checkCase, checkDefinitions, compareScores, createAgent, createDefinitionLoader, createModel, createToolRouter, kvBudgetStore, kvMemoryStore, kvPlanStore,
-  looksLikeSecret, memoryToolSource, type ChatOut, type LlmClient, type ModelPort
+  looksLikeSecret, memoryToolSource, routeSkills, type ChatOut, type LlmClient, type ModelPort
 } from '../src/index.js';
 
 const TENANT = 't' as TenantId;
@@ -63,7 +63,7 @@ function scripted(script: ChatOut[]): ModelPort & { asked: unknown[] } {
 const call = (name: string, args: unknown, id = name): ChatOut => ({ content: null, toolCalls: [{ id, name, arguments: JSON.stringify(args) }], usage: { prompt: 1, cached: 0, completion: 1 }, deployment: 'chat-1' });
 const reply = (text: string): ChatOut => ({ content: text, toolCalls: [], usage: { prompt: 1, cached: 0, completion: 1 }, deployment: 'chat-1' });
 
-function setup(model: ModelPort, b = bundle(), o: { privateClose?: boolean; reach?: boolean; images?: { dataUrl: string }[] } = {}) {
+function setup(model: ModelPort, b = bundle(), o: { privateClose?: boolean; reach?: boolean; images?: { dataUrl: string }[]; toolContext?: 'full' | 'routed'; alwaysSkills?: string[] } = {}) {
   const desk = deskSource(o);
   const memory = kvMemoryStore({ history: memoryStore(), notes: memoryStore(), personDays: 90 });
   const plans = kvPlanStore(memoryStore(), memoryClaimStore());
@@ -71,6 +71,7 @@ function setup(model: ModelPort, b = bundle(), o: { privateClose?: boolean; reac
   const audit = memoryAudit();
   const sources = new Map([['desk', desk.source], ['memory', memoryToolSource({ agent: 'helper', memory, receipts })]]);
   const agent = createAgent({ definitions: { current: () => ({ bundle: b, source: 'image', loadedAt: '' }) }, sources, model, plans, memory, claims: memoryClaimStore(), telemetry, audit, offers: memoryStore(), ...(o.reach !== undefined ? { reachPrivately: async () => o.reach! } : {}), ...(o.images ? { images: async () => o.images! } : {}),
+    ...(o.toolContext ? { toolContext: o.toolContext } : {}), ...(o.alwaysSkills ? { alwaysSkills: o.alwaysSkills } : {}),
     who: { resolve: async t => ({ roles: t.from?.oid === 'tech' ? ['technician'] : [], groups: [], email: `${t.from?.oid}@Example.test` }) } });
   return { agent, desk, memory, plans, telemetry, audit };
 }
@@ -428,5 +429,178 @@ describe('evaluation', () => {
     const worse = { cases: 2, passed: 1, score: 0.5, results: [{ name: 'a', passed: true, failed: [], run }, { name: 'b', passed: false, failed: ['x'], run }] };
     expect(compareScores(good, worse).ok).toBe(false);
     expect(compareScores(good, good).ok).toBe(true);
+  });
+});
+
+// What a turn carries: the tools it needs (toolContext 'routed'), and the two safety rules that hold in every mode.
+describe('what a turn carries, and the safety rules', () => {
+  type Seen = { tools: string[]; system: string; toolBytes: number; tool: string[] };
+  /** A scripted model that keeps, per call, the tool names, the system prompt, the tools' size and the tool results so far. */
+  function recording(script: ChatOut[]) {
+    const seen: Seen[] = [];
+    const model: ModelPort = {
+      async chat(r) {
+        const messages = r.messages as { role: string; content: unknown }[];
+        seen.push({ tools: (r.tools ?? []).map(t => t.name), system: String(messages[0]!.content), toolBytes: JSON.stringify(r.tools ?? []).length,
+          tool: messages.filter(m => m.role === 'tool').map(m => String(m.content)) });
+        const n = script.shift();
+        if (!n) throw new Error('script ran out');
+        return n;
+      },
+      async json() { throw new Error('unused'); }
+    };
+    return { model, seen };
+  }
+  const many = (...c: [string, unknown][]): ChatOut => ({ content: null, toolCalls: c.map(([name, args], i) => ({ id: `c${i}`, name, arguments: JSON.stringify(args) })), usage: { prompt: 1, cached: 0, completion: 1 }, deployment: 'chat-1' });
+  const FIVE = ['find_tools', 'describe_tools', 'use_tool', 'propose', 'list_open_plans'];
+
+  it('after a read of someone else\'s words, a change that would run at once goes on a card, for the rest of the conversation', async () => {
+    const { model, seen } = recording([call('get_ticket', { id: '1' }), call('remember_note', { text: 'ticket 1 is urgent' }), reply('Noted.')]);
+    const s = setup(model);
+    const c = collect();
+    const r = await s.agent.respond(turnOf('note that ticket 1 is urgent'), c.emit);
+    expect(await s.memory.notes('helper', 'tech')).toEqual([]);                                    // nothing ran
+    const plan = cards(c.out).find(k => k.kind === 'plan') as Extract<CardModel, { kind: 'plan' }>;
+    expect(plan.plan.steps.map(x => x.capability)).toEqual(['memory/remember_note']);
+    expect(r?.reply).toMatch(/card/);
+    await s.agent.respond(turnOf('and the printer?'), collect().emit);
+    expect(seen[2]!.tools).not.toContain('remember_note');                                          // the next turn: no longer a tool …
+    expect(seen[2]!.system).toContain('memory/remember_note');                                     // … but one of what it can propose
+  });
+
+  it('a read of the person\'s own notes keeps changes running at once, and a change that runs says so on a card', async () => {
+    const { model } = recording([call('list_my_notes', {}), call('remember_note', { text: 'my branch is 41' }), reply('Noted.')]);
+    const s = setup(model);
+    const c = collect();
+    await s.agent.respond(turnOf('remember my branch is 41'), c.emit);
+    expect((await s.memory.notes('helper', 'tech')).map(n => n.text)).toEqual(['my branch is 41']);
+    expect(cards(c.out)).toContainEqual({ kind: 'notice', tone: 'done', title: 'Remember a note', facts: [{ label: 'text', value: 'my branch is 41' }] });
+  });
+
+  it('a screenshot counts as someone else\'s words', async () => {
+    const { model, seen } = recording([reply('I see it.')]);
+    const s = setup(model, bundle(), { images: [{ dataUrl: 'data:image/png;base64,AAAA' }] });
+    await s.agent.respond(turnOf('what does this say?'), collect().emit);
+    expect(seen[0]!.tools).not.toContain('remember_note');
+    expect(seen[0]!.system).toContain('memory/remember_note');
+  });
+
+  it('routed: the same five tools on every call, the routed skill\'s tools as lines; describe, use as the person, propose', async () => {
+    const { model, seen } = recording([
+      call('describe_tools', { ids: ['desk/get_ticket'] }),
+      call('use_tool', { id: 'desk/get_ticket', input: { id: '1' } }),
+      call('propose', { steps: [{ capability: 'desk/close_ticket', input: { id: '1' } }] })
+    ]);
+    const s = setup(model, bundle(), { toolContext: 'routed' });
+    const c = collect();
+    const r = await s.agent.respond(turnOf('close ticket 1'), c.emit);
+    expect(seen.map(x => x.tools)).toEqual([FIVE, FIVE, FIVE]);
+    expect(seen[0]!.system).toContain('- desk/get_ticket: Get a ticket');
+    expect(seen[0]!.system).toContain('- desk/close_ticket: Close a ticket');
+    expect(seen[0]!.system).not.toContain('memory/remember_note');                                // memory wasn't routed
+    expect(seen[1]!.tool[0]).toContain('"required":["id"]');                                       // described: its input
+    expect(r?.calls.map(x => x.name)).toEqual(['desk/get_ticket', 'propose']);                     // a describe is no use
+    expect(r?.rounds).toBe(3);
+    expect(s.desk.readers).toEqual(['tech@example.test']);
+    expect((cards(c.out).find(k => k.kind === 'plan') as Extract<CardModel, { kind: 'plan' }>).plan.steps[0]!.capability).toBe('desk/close_ticket');
+  });
+
+  it('routed: use_tool runs only what may run at once; find and describe reach only the person\'s own tools', async () => {
+    const { model, seen } = recording([
+      many(['use_tool', { id: 'desk/close_ticket', input: { id: '1' } }], ['use_tool', { id: 'desk/nope', input: {} }], ['use_tool', { id: 'desk/get_ticket', input: {} }],
+        ['find_tools', { query: 'remember' }]),
+      many(['find_tools', { query: 'delete' }], ['describe_tools', { ids: ['desk/delete_ticket', 'desk/get_ticket'] }]),
+      reply('Done looking.')
+    ]);
+    const s = setup(model, bundle(), { toolContext: 'routed' });
+    await s.agent.respond(turnOf('close ticket 1'), collect().emit);
+    const [close, nope, bad, remember, del, described] = seen[2]!.tool;
+    expect(close).toMatch(/propose/i);
+    expect(nope).toMatch(/not one of your tools/i);
+    expect(bad).toMatch(/id/);
+    expect(bad).toContain('"required":["id"]');                                                    // the schema comes back with the problem
+    expect(remember).toContain('memory/remember_note');
+    expect(del).not.toContain('delete_ticket');                                                    // excluded by the agent's "!delete_ticket"
+    expect(described).toMatch(/desk\/delete_ticket[^}]*not one of your tools/i);
+    expect(described).toContain('"required":["id"]');
+    expect(s.desk.readers).toEqual([]);                                                            // nothing ran
+    expect(s.desk.tickets.get('1')!.status).toBe('Open');
+  });
+
+  it('routed: a change runs at once and says so; after a read of someone else\'s words, or under an autonomy rule, it is "propose it"', async () => {
+    const { model, seen } = recording([
+      call('use_tool', { id: 'memory/remember_note', input: { text: 'a' } }), reply('Noted.'),
+      call('use_tool', { id: 'desk/get_ticket', input: { id: '1' } }), call('use_tool', { id: 'memory/remember_note', input: { text: 'b' } }), reply('Needs a card.')
+    ]);
+    const s = setup(model, bundle(), { toolContext: 'routed' });
+    const c = collect();
+    const r = await s.agent.respond(turnOf('remember a'), c.emit);
+    expect(r?.calls.map(x => x.name)).toEqual(['memory/remember_note']);
+    expect(cards(c.out)).toContainEqual(expect.objectContaining({ kind: 'notice', tone: 'done', title: 'Remember a note' }));
+    await s.agent.respond(turnOf('read ticket 1 and remember b'), collect().emit);
+    expect(seen[4]!.tool.at(-1)).toMatch(/propose/i);
+    expect((await s.memory.notes('helper', 'tech')).map(n => n.text)).toEqual(['a']);
+
+    const ruled = recording([call('use_tool', { id: 'memory/remember_note', input: { text: 'c' } }), reply('Needs a card.')]);
+    const s2 = setup(ruled.model, bundle({ autonomy: [{ tool: 'remember_note', level: 'propose' }] }), { toolContext: 'routed' });
+    await s2.agent.respond(turnOf('remember c'), collect().emit);
+    expect(ruled.seen[1]!.tool[0]).toMatch(/propose/i);
+    expect(await s2.memory.notes('helper', 'tech')).toEqual([]);
+  });
+
+  it('routed: nothing fits, so every skill\'s tools come as lines; a follow-up keeps the skill it used', async () => {
+    const { model, seen } = recording([reply('Hello!'), call('use_tool', { id: 'desk/get_ticket', input: { id: '1' } }), reply('It is open.'), reply('Which one?')]);
+    const s = setup(model, bundle(), { toolContext: 'routed' });
+    await s.agent.respond(turnOf('hello there'), collect().emit);
+    expect(seen[0]!.system).toContain('- desk/get_ticket');
+    expect(seen[0]!.system).toContain('- memory/remember_note');
+    await s.agent.respond(turnOf('close ticket 1'), collect().emit);
+    await s.agent.respond(turnOf('and what about the next one?'), collect().emit);
+    expect(seen[3]!.system).toContain('- desk/get_ticket');
+    expect(seen[3]!.system).not.toContain('- memory/remember_note');
+  });
+
+  it('routes on asks, title and purpose (never the instructions), at most two, with carry-over, always-on skills and a fallback', () => {
+    const skills = [
+      { key: 'tickets', title: 'Tickets', purpose: 'Raise and follow help desk requests.', examples: ['my open tickets', 'log a fault with the printer'] },
+      { key: 'people', title: 'People', purpose: 'Find someone, their phone and their manager.', examples: ['who is on leave today'] },
+      { key: 'memory', title: 'Memory', examples: [] },
+      { key: 'news', title: 'News', purpose: 'Post to the intranet.', instructions: 'Printer and fault words live here, but instructions never route.' }
+    ];
+    expect(routeSkills({ skills, text: 'the printer has a fault' })).toEqual({ keys: ['tickets'], fallback: false });
+    expect(routeSkills({ skills, text: 'phone number for Sam' })).toEqual({ keys: ['people'], fallback: false });
+    expect(routeSkills({ skills, text: 'any news?' })).toEqual({ keys: ['news'], fallback: false });
+    expect(routeSkills({ skills, text: 'good morning' })).toEqual({ keys: ['tickets', 'people', 'memory', 'news'], fallback: true });
+    expect(routeSkills({ skills, text: 'and the next one?', recent: ['tickets'] })).toEqual({ keys: ['tickets'], fallback: false });
+    expect(routeSkills({ skills, text: 'any news?', always: ['memory'] })).toEqual({ keys: ['news', 'memory'], fallback: false });
+    // the second skill comes along only when it scores close to the best one; never more than two
+    expect(routeSkills({ skills, text: 'log a fault with the printer for my manager' }).keys).toEqual(['tickets']);
+    expect(routeSkills({ skills, text: 'people and news' })).toEqual({ keys: ['people', 'news'], fallback: false });
+    expect(routeSkills({ skills: [{ key: 'a', title: 'Alpha' }, { key: 'b', title: 'Beta' }, { key: 'c', title: 'Gamma' }], text: 'alpha beta gamma' }).keys).toEqual(['a', 'b']);
+  });
+
+  it('routed turns carry a small, fixed tool set however many tools a person has', async () => {
+    const sourceOf = (key: string, n: number) => createToolSource({ key, kind: 'tool-pack', receipts, tools: Array.from({ length: n }, (_, i) => ({
+      spec: { name: `${key}_tool_${i}`, title: `${key} tool ${i}`, description: `Reads the ${key} figure number ${i} for a branch, a date range and a product group. `.repeat(3), risk: 'read' as const, confirm: 'none' as const,
+        input: { type: 'object', required: ['branch'], properties: { branch: { type: 'string', description: 'The branch code' }, from: { type: 'string', format: 'date' }, to: { type: 'string', format: 'date' }, group: { type: 'string', maxLength: 40 } } } },
+      async run() { return { ok: true }; } })) });
+    const b: AgentBundle = { ...bundle({ skills: ['stock', 'orders'], toolSources: [{ connection: 'inv', allow: ['*'] }, { connection: 'ord', allow: ['*'] }] }),
+      skills: [{ key: 'stock', title: 'Stock', instructions: 'Stock counts.', examples: ['stock count for an item'], tools: ['inv/*'], enabled: true },
+        { key: 'orders', title: 'Orders', instructions: 'Customer orders.', examples: ['where is my order'], tools: ['ord/*'], enabled: true }] };
+    const run = async (toolContext: 'full' | 'routed') => {
+      const { model, seen } = recording([reply('Here.')]);
+      const memory = kvMemoryStore({ history: memoryStore(), notes: memoryStore(), personDays: 90 });
+      const agent = createAgent({ definitions: { current: () => ({ bundle: b, source: 'image', loadedAt: '' }) }, sources: new Map([['inv', sourceOf('inv', 140)], ['ord', sourceOf('ord', 140)]]),
+        model, plans: kvPlanStore(memoryStore(), memoryClaimStore()), memory, claims: memoryClaimStore(), telemetry: memoryTelemetry(), audit: memoryAudit(), toolContext,
+        who: { resolve: async () => ({ roles: ['technician'], groups: [] }) } });
+      await agent.respond(turnOf('stock count for item 5'), collect().emit);
+      return seen[0]!;
+    };
+    const full = await run('full'), routed = await run('routed');
+    expect(full.tools).toHaveLength(280);
+    expect(routed.tools).toEqual(FIVE);
+    expect(routed.system).toContain('- inv/inv_tool_0: inv tool 0');
+    expect(routed.system).not.toContain('ord/ord_tool_0');
+    expect(routed.toolBytes + routed.system.length).toBeLessThan((full.toolBytes + full.system.length) / 10);
   });
 });

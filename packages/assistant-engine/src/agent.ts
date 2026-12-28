@@ -12,11 +12,12 @@ import { friendlyMessage, agentPrincipal } from '@bbmumford/bot-contracts';
 import { newId, type AuditSink, type ClaimStore, type KeyValueStore, type Telemetry } from '@bbmumford/core';
 import { cancelPlan, propose, repairStale, runStep, settleStep, skipStep, type EngineEnv, type EngineResult, type PlanStore, type Turn } from './engine.js';
 import type { DefinitionLoader } from './definitions.js';
-import { looksLikeSecret, type MemoryStore } from './memory.js';
+import { routeSkills } from './context.js';
+import { looksLikeSecret, type ConversationState, type MemoryStore } from './memory.js';
 import { ModelError, type ChatMessage, type ModelPort } from './model.js';
 import { fillTerms, needsPlanning, systemPrompt, trimHistory } from './prompt.js';
-import { admits, createToolRouter, type ToolRouter } from './router.js';
-import { assistantTools, catalogueLines, openPlanLines } from './tools.js';
+import { admits, createToolRouter, skillAdmits, type ToolRouter } from './router.js';
+import { assistantTools, catalogueLines, openPlanLines, routedTools, toolLines } from './tools.js';
 import { runTurn, TURN_TEXT, type TurnResult } from './turn.js';
 
 /** The person's roles and groups for the agent's own policy, and the name and e-mail a channel didn't carry (display and
@@ -46,6 +47,16 @@ export interface AgentOptions {
   reachPrivately?(turn: TurnContext): Promise<boolean>;
   /** The images that travel with this message (screenshots), as data URLs the model can read; never stored. */
   images?(turn: TurnContext): Promise<{ dataUrl: string }[]>;
+  /**
+   * How a turn offers the person's tools to the model. 'full' (default): each read and each change that runs at once
+   * as a function with its full definition, on every call. 'routed': only the tools of the skills the request needs
+   * (context.ts), one line each, through the same five tools on every call (tools.ts routedTools).
+   */
+  toolContext?: 'full' | 'routed';
+  /** 'routed': skills that always come along (small ones the agent needs everywhere, such as memory). */
+  alwaysSkills?: string[];
+  /** 'routed': the most skills one turn is routed to (default 2), carry-over and always-on skills apart. */
+  maxSkills?: number;
 }
 
 export type Emit = (o: TurnOutput) => Promise<void>;
@@ -110,6 +121,16 @@ export function createAgent(o: AgentOptions): Agent {
   }
   const personKey = (c: Caller) => (c.person ? String(c.person.oid).toLowerCase() : 'none');
   const nameOf = (c: Caller) => c.person?.name ?? 'someone';
+  // A conversation's state (memory.ts ConversationState): in the memory store when it keeps one, else in this process.
+  const localState = new Map<string, ConversationState>();
+  const stateKey = (conv: string, c: Caller) => `${key}:${conv}:${personKey(c)}`;
+  async function stateOf(conv: string, c: Caller): Promise<ConversationState> {
+    return o.memory.conversation ? o.memory.conversation(key, conv, personKey(c)) : localState.get(stateKey(conv, c)) ?? {};
+  }
+  async function keepState(conv: string, c: Caller, s: ConversationState): Promise<void> {
+    if (o.memory.keepConversation) await o.memory.keepConversation(key, conv, personKey(c), s);
+    else localState.set(stateKey(conv, c), s);
+  }
 
   function env(turn: TurnContext, c: Caller, caps: EngineEnv['caps']): EngineEnv {
     const a = defs().agentDefinition;
@@ -163,21 +184,41 @@ export function createAgent(o: AgentOptions): Agent {
           o.memory.notes(a.key, personKey(c)), o.plans.openPlans(a.key, turn.channel.conversationId)
         ]);
         const skills = router.skillsFor(c);
+        const conv = turn.channel.conversationId;
+        // Someone else's words already in the conversation (an earlier turn's read, this message's screenshot): nothing
+        // that changes anything runs at once in it again.
+        let state = await stateOf(conv, c);
+        const untrusted = state.untrusted === true || images.length > 0;
+        if (untrusted && !state.untrusted) { state = { ...state, untrusted: true }; await keepState(conv, c, state); }
+        const routed = (o.toolContext ?? 'full') === 'routed'
+          ? routeSkills({ skills, text, previous: [...history].reverse().find(m => m.role === 'user' && typeof m.content === 'string')?.content as string | undefined,
+              recent: (state.recentSkills ?? []).flat(), ...(o.alwaysSkills ? { always: o.alwaysSkills } : {}), ...(o.maxSkills ? { max: o.maxSkills } : {}) })
+          : null;
+        const carried = routed ? skills.filter(s => routed.keys.includes(s.key)) : skills;
+        const belongs = (x: { id: string; name: string }, of: typeof skills) => of.some(s => skillAdmits(x.id, x.name, s.tools));
         const hostNotes = [
           ...(turn.host.stepUp ? [] : ['this channel can’t confirm who someone is beyond sign-in: when a step needs that, the card offers “Open to confirm”, which opens the web chat.']),
           ...(turn.host.confirm ? [] : ['nothing can be confirmed here: a proposed change is sent as a link to confirm in Teams or the web chat.'])
         ];
         const system = systemPrompt({
           persona: fillTerms(a.persona, a.terms), name: a.title, rules: a.rules.map(r => fillTerms(r, a.terms)),
-          skills: skills.map(s => ({ title: s.title, instructions: fillTerms(s.instructions, a.terms) })), catalogue: catalogueLines(port.entries), hostNotes,
+          skills: carried.map(s => ({ title: s.title, instructions: fillTerms(s.instructions, a.terms) })), catalogue: catalogueLines(port.entries, { untrusted }), hostNotes,
+          ...(routed ? { routed: {
+            tools: toolLines(port.entries.filter(x => belongs(x, carried))),
+            otherSkills: skills.filter(s => !routed.keys.includes(s.key)).map(s => ({ title: s.title, ...(s.purpose ? { purpose: fillTerms(s.purpose, a.terms) } : {}) }))
+          } } : {}),
           now: new Date(now()).toISOString(), timezone: turn.timezone ?? a.timezone,
           person: { name: nameOf(c), principal: `user:${personKey(c)}` }, openPlans: openPlanLines(open), notes: notes.map(n => n.text),
           extra: o.context ? await o.context(turn, c) : null
         });
+        // The skills whose tools this turn used or described ('routed'): the next turns carry them too.
+        const touched = new Set<string>();
         // A private tool asked for in a shared chat: its card goes to the person's 1:1 chat, or it isn't drafted at all.
         const isPrivate = (plan: { steps: { capability: string }[] }) => turn.channel.shared && plan.steps.some(s => port.entries.find(x => x.id === s.capability)?.private);
-        const tools = assistantTools({
-          entries: port.entries, caps: port, caller: c,
+        const tools = (routed ? routedTools : assistantTools)({
+          entries: port.entries, caps: port, caller: c, untrusted,
+          onUntrusted: async () => { state = { ...state, untrusted: true }; await keepState(conv, c, state); },
+          onTouched: entry => { for (const s of skills) if (skillAdmits(entry.id, entry.name, s.tools)) touched.add(s.key); },
           propose: async steps => {
             if (isPrivate({ steps: (Array.isArray(steps) ? steps : []).map(s => ({ capability: String(s?.capability ?? '') })) }) && o.reachPrivately && !(await o.reachPrivately(turn))) {
               return { plan: null, note: null, error: 'That is drafted only in the person\'s own 1:1 chat with you, and they have none yet: tell them to message you 1:1 once, then ask again. Nothing was drafted.' };
@@ -207,6 +248,7 @@ export function createAgent(o: AgentOptions): Agent {
           metric: (name, data) => o.telemetry.event(name, { agent: a.key, correlationId: turn.correlationId, ...data }),
           signal: clock.signal, timedOutText: turn.channel.kind === 'teams' ? TURN_TEXT.timedOutInTeams : TURN_TEXT.timedOut
         }, text, images).finally(() => clearTimeout(timer));
+        if (routed) { state = { ...state, recentSkills: [...(state.recentSkills ?? []).slice(-1), [...touched]] }; await keepState(conv, c, state); }
         if (r.citations.length) await emit({ type: 'citations', citations: r.citations });
         if (r.reply) await emit({ type: 'text', text: r.reply, final: true });
         await emit({ type: 'done', reply: r.reply });

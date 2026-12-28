@@ -49,7 +49,7 @@ const matches = (id: string, name: string, p: string) => allowedBy(id, [p]) || a
  * names it either way, so `!delete_ticket` and `!desk/delete_ticket` both take desk/delete_ticket out whichever form
  * the pattern that let it in used. The hub's check of what a skill names reads exclusions the same way.
  */
-const skillAdmits = (id: string, name: string, patterns: readonly string[]) =>
+export const skillAdmits = (id: string, name: string, patterns: readonly string[]) =>
   patterns.some(p => !p.startsWith('!') && matches(id, name, p)) && !patterns.some(p => p.startsWith('!') && matches(id, name, p.slice(1)));
 
 export interface ToolRouter {
