@@ -44,6 +44,13 @@ export function admits(audience: Audience | undefined, c: Caller): boolean {
 }
 
 const matches = (id: string, name: string, p: string) => allowedBy(id, [p]) || allowedBy(name, [p]);
+/**
+ * A skill's patterns admit a tool when one names it, by its bare name or its whole id, and no exclusion (`!pattern`)
+ * names it either way, so `!delete_ticket` and `!desk/delete_ticket` both take desk/delete_ticket out whichever form
+ * the pattern that let it in used. The hub's check of what a skill names reads exclusions the same way.
+ */
+const skillAdmits = (id: string, name: string, patterns: readonly string[]) =>
+  patterns.some(p => !p.startsWith('!') && matches(id, name, p)) && !patterns.some(p => p.startsWith('!') && matches(id, name, p.slice(1)));
 
 export interface ToolRouter {
   /** The tools this caller is offered, in source order. */
@@ -85,7 +92,7 @@ export function createToolRouter(o: RouterOptions): ToolRouter {
       for (const spec of specs) {
         if (!TOOL_NAME.test(spec.name) || !allowedBy(spec.name, ref.allow)) continue;
         const id = `${ref.connection}/${spec.name}`;
-        if (d.agent.skills.length && !allowedBy(spec.name, skillPatterns) && !allowedBy(id, skillPatterns)) continue;
+        if (d.agent.skills.length && !skillAdmits(id, spec.name, skillPatterns)) continue;
         let risk = riskOf(spec.risk);
         for (const [p, r] of Object.entries(ref.raise ?? {})) if (matches(id, spec.name, p)) risk = maxRisk(risk, riskOf(r));
         const confirm = risk === 'read' ? 'none' : confirmFor(risk, spec.confirm);

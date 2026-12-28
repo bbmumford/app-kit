@@ -105,6 +105,25 @@ describe('router', () => {
     expect(await r.entries(c)).toEqual([]);
     expect(allowedBy('ticket_close', ['ticket_*', '!ticket_close'])).toBe(false);
   });
+
+  it('takes a tool out with a skill exclusion, whether it or the pattern that let the tool in names the connection', async () => {
+    const { source } = deskSource();
+    let b = bundle();
+    const r = createToolRouter({ definitions: () => ({ agent: b.agentDefinition, skills: b.skills }), sources: new Map([['desk', source]]) });
+    const c: Caller = { person: { tenantId: TENANT, oid: 'tech' as EntraObjectId }, agent: 'agent:helper', roles: ['technician'], groups: [], channel: 'web', conversationId: 'c', correlationId: 'x' };
+    const offered = async (tools: string[]) => {
+      b = { ...bundle({ toolSources: [{ connection: 'desk', allow: ['*'] }] }), skills: bundle().skills.map(s => (s.key === 'tickets' ? { ...s, tools } : s)) };
+      return (await r.entries(c)).map(e => e.id);
+    };
+    const all = ['desk/get_ticket', 'desk/close_ticket', 'desk/delete_ticket'];
+    expect(await offered(['desk/*'])).toEqual(all);
+    expect(await offered(['*_ticket'])).toEqual(all);
+    expect(await offered(['desk/get_ticket'])).toEqual(['desk/get_ticket']);
+    for (const tools of [['*_ticket', '!delete_ticket'], ['desk/*', '!desk/delete_ticket'], ['desk/*', '!delete_ticket'], ['*_ticket', '!desk/delete_ticket']]) {
+      expect(await offered(tools)).toEqual(['desk/get_ticket', 'desk/close_ticket']);
+    }
+    expect(await offered(['desk/*', '!desk/*'])).toEqual([]);
+  });
 });
 
 describe('agent', () => {
