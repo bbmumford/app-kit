@@ -1,5 +1,9 @@
 # @bbmumford/mcp
 
+## 0.12.0
+
+- `_meta.trustedOutput` on a read, both ways (`toMcpTool`, `fromMcpTool`); a write never claims it.
+
 ## 0.11.4
 
 - Released with the kit; no changes in this package.

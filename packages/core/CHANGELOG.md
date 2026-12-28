@@ -1,5 +1,9 @@
 # @bbmumford/core
 
+## 0.12.0
+
+- Released with the kit; no changes in this package.
+
 ## 0.11.4
 
 - Released with the kit; no changes in this package.

@@ -1,5 +1,9 @@
 # @bbmumford/bot-contracts
 
+## 0.12.0
+
+- `SkillDefinition.purpose` (at most 300 characters), for routing; `ToolSpec.trustedOutput`: a read whose result carries no one else's words.
+
 ## 0.11.4
 
 - Released with the kit; no changes in this package.
